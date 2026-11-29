@@ -1,4 +1,4 @@
-// Base-pack traits (ADR 0066). Every entry pairs a material grant with a
+// Base-pack traits (ADR 0067). Every entry pairs a material grant with a
 // difficulty cost: a difficulty-0 entry would be a strictly dominant pick and
 // break the risk/reward trade the system exists for.
 export const traits = [

@@ -1,4 +1,4 @@
-// Trait reward math (ADR 0066), pure and integer-only (ADR 0020):
+// Trait reward math (ADR 0067), pure and integer-only (ADR 0020):
 //
 //   net difficulty = points × (1 − k)        k = TRAIT_K_BP / 10000
 //   reward         = base × (1 + r × net)    r = TRAIT_R_BP / 10000

@@ -173,5 +173,5 @@ export function createSimModules(
 
 export const RNG_STREAMS = [
   { id: CONTROLLER_STREAM_ID, purpose: 'per-faction controller decisions' },
-  { id: TRAITS_RNG_ID, purpose: 'trait offer rolls (ADR 0066)' },
+  { id: TRAITS_RNG_ID, purpose: 'trait offer rolls (ADR 0067)' },
 ] as const;
