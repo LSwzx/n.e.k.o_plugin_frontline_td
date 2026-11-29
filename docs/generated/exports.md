@@ -28,6 +28,7 @@
 | `ResolvedStoreProfile` | interface |  |
 | `ResolvedStructure` | interface |  |
 | `ResolvedSurface` | interface |  |
+| `ResolvedTrait` | interface | A trait deal (ADR 0066): what the faction gets now and how much harder the next waves become. |
 | `ResolvedUnit` | interface |  |
 | `ResolvedWeapon` | interface | Damage in milli units, cooldown in ticks, cost amount in milli. |
 
@@ -512,6 +513,48 @@
 |---|---|---|
 | `terrainInspectorSubjects` | const |  |
 | `terrainMinimapRasters` | const |  |
+
+## src/features/traits/content.ts
+
+| 名称 | 种类 | 说明 |
+|---|---|---|
+| `traitSchema` | const |  |
+
+## src/features/traits/protocol.ts
+
+| 名称 | 种类 | 说明 |
+|---|---|---|
+| `ChooseTraitsCommand` | command def | picks are trait registry indices from the pending offer; an empty list declines the offer and pays nothing. |
+| `OfferTraitsCommand` | command def | Issued by an opposing faction's controller when a new layer starts, so the choice cannot be farmed by the choosing side on its own schedule. |
+| `TraitsChannel` | channel def |  |
+| `TraitsChosen` | event def |  |
+| `TraitsDifficultyChannel` | channel def |  |
+| `TraitsDifficultyRow` | interface |  |
+| `TraitsOffered` | event def |  |
+| `TraitsStateView` | interface |  |
+
+## src/features/traits/rules/index.ts
+
+| 名称 | 种类 | 说明 |
+|---|---|---|
+| `netDifficultyBp` | function |  |
+| `TRAIT_BASE_REWARD_UNITS` | const | Reward for one difficulty point before the k and r scaling, in units. |
+| `TRAIT_K_BP` | const | 1 − k, in bp: k = 0.7 keeps a third of the nominal difficulty, inside the 0.5 < k < 0.85 band the design asks for. |
+| `TRAIT_R_BP` | const | r: reward bp gained per net-difficulty point. |
+| `traitRewardMilli` | function |  |
+
+## src/features/traits/sim/index.ts
+
+| 名称 | 种类 | 说明 |
+|---|---|---|
+| `createTraitsModule` | function |  |
+| `TRAITS_RNG_ID` | const | Registered in app/sim-registry.ts RNG_STREAMS (ADR 0023). |
+
+## src/features/traits/ui/index.tsx
+
+| 名称 | 种类 | 说明 |
+|---|---|---|
+| `traitsHudPanels` | const |  |
 
 ## src/features/units/content.ts
 

@@ -348,5 +348,20 @@
   },
   "minimap": {
     "aria_label": "Strategic minimap"
+  },
+  "traits": {
+    "title": "Traits",
+    "hint": "Net difficulty {{net}} · {{left}} offers left this match",
+    "take": "Take it",
+    "skip": "Decline",
+    "effect": "+{{grant}} material · wave cap +{{cap}} · breather {{breather}}% · +{{points}} difficulty",
+    "def": {
+      "trait_salvage": "Battlefield Salvage",
+      "trait_overtime": "Overtime Shift",
+      "trait_haste": "Forced March",
+      "trait_swarm": "Swarm Surge",
+      "trait_hunger": "Strained Supply",
+      "trait_hoard": "Hoard"
+    }
   }
 }

@@ -146,6 +146,16 @@
 
 - 探针：`frontline_td:assault.hivehp.f1`、`frontline_td:assault.hivehp.f2`、`frontline_td:assault.stock.f1.ammo`、`frontline_td:assault.stock.f1.energy`、`frontline_td:assault.stock.f1.material`、`frontline_td:assault.stock.f1.ore`、`frontline_td:assault.stock.f2.ammo`、`frontline_td:assault.stock.f2.energy`、`frontline_td:assault.stock.f2.material`、`frontline_td:assault.stock.f2.ore`、`frontline_td:assault.structures.f1`、`frontline_td:assault.structures.f2`、`frontline_td:assault.units.f1`、`frontline_td:assault.units.f2`、`frontline_td:assault.waves.f1`、`frontline_td:assault.waves.f2`
 
+### `frontline_td:traits`
+
+无系统。
+
+- 命令：`frontline_td:traits.choose`（发出：`frontline_td:traits.chosen`）、`frontline_td:traits.offer`（发出：`frontline_td:traits.offered`）
+
+- 快照通道：`frontline_td:traits.difficulty`、`frontline_td:traits.state`
+
+- 模块状态：`frontline_td:traits`
+
 ### `kernel`
 
 无系统。
@@ -230,5 +240,9 @@
 | `frontline_td:squads.launched` | event | all |
 | `frontline_td:squads.order` | command | — |
 | `frontline_td:squads.set_strength` | command | — |
+| `frontline_td:traits.choose` | command | — |
+| `frontline_td:traits.chosen` | event | all |
+| `frontline_td:traits.offer` | command | — |
+| `frontline_td:traits.offered` | event | all |
 | `frontline_td:units.spawn` | intent | — |
 | `frontline_td:units.spawned` | event | all |

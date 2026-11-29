@@ -5,6 +5,7 @@ export type {
   ResolvedStoreProfile,
   ResolvedStructure,
   ResolvedSurface,
+  ResolvedTrait,
   ResolvedUnit,
   ResolvedWeapon,
 } from './load';

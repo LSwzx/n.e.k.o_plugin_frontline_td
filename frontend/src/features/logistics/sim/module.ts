@@ -91,6 +91,9 @@ export interface LogisticsModule extends SimModule {
   energyBp(ctx: SystemContext, id: EntityId): number;
   // Warehouse stock in milli by cargo index (module state, not a component).
   stockOf(faction: FactionId): readonly number[];
+  // Owner-side write, exposed like pave(): other features grant material
+  // through this instead of touching warehouse state themselves.
+  grantStock(faction: FactionId, cargo: number, milli: number): void;
   // Pave cells at `level` in the road layer (never lowers a level).
   pave(cells: readonly { x: number; y: number }[], level: number): void;
   // The link between two node handles, oriented upstream -> downstream
@@ -207,6 +210,13 @@ export function createLogisticsModule(
     },
     stockOf(faction) {
       return stateOf(faction).stock;
+    },
+    grantStock(faction, cargo, milli) {
+      if (milli <= 0) {
+        return;
+      }
+      const stock = stateOf(faction).stock;
+      stock[cargo] = (stock[cargo] ?? 0) + milli;
     },
     pave(cells, level) {
       paveRoads(env, cells, level);

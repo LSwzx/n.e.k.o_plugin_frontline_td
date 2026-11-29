@@ -12,6 +12,7 @@ import {
 } from '../features/construction/ui/index';
 import { logisticsHudPanels } from '../features/logistics/ui/index';
 import { squadsHudPanels, submitMoveOrder } from '../features/squads/ui/index';
+import { traitsHudPanels } from '../features/traits/ui/index';
 import { groupHudPanels, type HudPanelProps } from '../ui/hud-panels';
 import { createInspectorPanel } from '../ui/inspector/index';
 import { createMinimapPanel } from '../ui/minimap/index';
@@ -50,6 +51,7 @@ export const HUD_PANELS = groupHudPanels([
   ...createConstructionHudPanels({ renderThumbnails: getStructureThumbnails }),
   ...logisticsHudPanels,
   ...squadsHudPanels,
+  ...traitsHudPanels,
   {
     id: 'shell.minimap',
     slot: 'topLeft',

@@ -11,6 +11,7 @@ import { cargoSchema, logisticsConfigSchema } from '../features/logistics/conten
 import { decodeMap } from '../features/terrain/content';
 import type { MapContent, SurfaceVisual, TerrainGrid } from '../features/terrain/content';
 import { mapSchema, movementClassSchema, surfaceSchema } from '../features/terrain/content';
+import { traitSchema } from '../features/traits/content';
 import { unitSchema } from '../features/units/content';
 import { DEFAULT_UNIT_VISION_CELLS } from '../features/vision/content';
 import { BASE_PACK_CONTENT } from './packs';
@@ -104,6 +105,18 @@ export interface ResolvedMap {
   grid: TerrainGrid;
 }
 
+// A trait deal (ADR 0066): what the faction gets now and how much harder the
+// next waves become. Effects are mode knobs resolved here so the sim module
+// never re-reads content units.
+export interface ResolvedTrait {
+  id: ContentId;
+  index: number;
+  difficulty: number;
+  grantMilli: number;
+  waveCapDelta: number;
+  breatherBp: number;
+}
+
 export interface ContentDb {
   surfaces: Registry<ResolvedSurface>;
   movementClasses: Registry<ResolvedMovementClass>;
@@ -112,6 +125,7 @@ export interface ContentDb {
   cargos: Registry<ResolvedCargo>;
   structures: Registry<ResolvedStructure>;
   logistics: ResolvedLogisticsConfig;
+  traits: Registry<ResolvedTrait>;
 }
 
 const BASE_PACK_PREFIX = 'frontline_td:';
@@ -171,6 +185,8 @@ export interface ContentSource {
   cargos: readonly unknown[];
   structures: readonly unknown[];
   logistics: unknown;
+  // Optional so fixtures that predate the trait registry stay valid.
+  traits?: readonly unknown[];
 }
 
 export function loadContent(source: ContentSource = BASE_PACK_CONTENT): ContentDb {
@@ -200,6 +216,12 @@ export function loadContent(source: ContentSource = BASE_PACK_CONTENT): ContentD
     'structures',
     structureSchema,
     source.structures,
+    errors,
+  );
+  const traitEntries = indexRegistry<typeof traitSchema>(
+    'traits',
+    traitSchema,
+    source.traits ?? [],
     errors,
   );
 
@@ -389,5 +411,15 @@ export function loadContent(source: ContentSource = BASE_PACK_CONTENT): ContentD
     cargos: makeRegistry(resolvedCargos),
     structures: makeRegistry(resolvedStructures),
     logistics,
+    traits: makeRegistry(
+      traitEntries.map((entry, index) => ({
+        id: entry.id,
+        index,
+        difficulty: entry.difficulty,
+        grantMilli: Math.round(entry.grant * MILLI),
+        waveCapDelta: entry.waveCapDelta ?? 0,
+        breatherBp: entry.breatherBp ?? 10_000,
+      })),
+    ),
   };
 }

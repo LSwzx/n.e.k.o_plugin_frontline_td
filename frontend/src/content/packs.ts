@@ -7,6 +7,7 @@ import { movementClasses } from './frontline_td/movement-classes';
 import { proto01 } from './frontline_td/maps/proto_01';
 import { structures } from './frontline_td/structures';
 import { surfaces } from './frontline_td/surfaces';
+import { traits } from './frontline_td/traits';
 import { units } from './frontline_td/units';
 
 const BASE_PACK_ID = 'frontline_td';
@@ -19,6 +20,7 @@ export const BASE_PACK_CONTENT = {
   cargos,
   structures,
   logistics: logisticsConfig,
+  traits,
 };
 
 export interface PackManifest {
