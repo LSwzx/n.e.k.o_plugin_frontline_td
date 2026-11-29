@@ -5,6 +5,7 @@ import type { ContentDb } from '../content/index';
 import type { ResolvedMap } from '../content/index';
 import type { EntityId } from '../core/index';
 import {
+  Weapon,
   createCombatModule,
   healthFraction,
   roadSegmentParts as combatRoadParts,
@@ -86,6 +87,7 @@ export function createSimModules(
   const logistics = createLogisticsModule(db, terrain.api, {
     starts,
     healthBp: healthFraction,
+    hasWeapon: (ctx, id) => ctx.has(Weapon, id),
   });
   terrain.api.onBlockedChange((cells, blocked) => {
     logistics.blockersChanged(cells, blocked);

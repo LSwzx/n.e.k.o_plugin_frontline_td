@@ -1,7 +1,7 @@
 // Logistics components (ADR 0025). CargoStore is a fixed four-slot store
 // (0xFFFF cargo = empty); amounts and rates are milli; rates are milli per
 // allocation cycle.
-import { defineComponent, defineModifier } from '../../../kernel/index';
+import { defineComponent, defineModifier, defineStat } from '../../../kernel/index';
 import { MoveSpeed } from '../../movement/sim/index';
 
 export const CARGO_SLOTS = 4;
@@ -78,7 +78,12 @@ export const Interceptor = defineComponent('frontline_td:logistics.interceptor',
 });
 
 // Supply-state modifiers; the values come from the pack logistics config
-// (lowSpeedBp) and the spec-fixed −10000 for empty.
+// (lowSpeedBp / emptySpeedBp) for MoveSpeed, while empty non-export
+// lifeline energy cuts weapon FireRate by -10000 bp (blackout ceasefire).
+// defineStat is idempotent, so FireRate resolves to combat's stat without
+// introducing a circular import from logistics into combat (sim-registry).
+const FireRate = defineStat('frontline_td:combat.fire_rate');
+
 export const EnergyLowModifier = defineModifier(
   'frontline_td:logistics.energy_low',
   MoveSpeed,
@@ -87,5 +92,10 @@ export const EnergyLowModifier = defineModifier(
 export const EnergyEmptyModifier = defineModifier(
   'frontline_td:logistics.energy_empty',
   MoveSpeed,
+  'mul_bp',
+);
+export const PowerOutModifier = defineModifier(
+  'frontline_td:logistics.power_out',
+  FireRate,
   'mul_bp',
 );

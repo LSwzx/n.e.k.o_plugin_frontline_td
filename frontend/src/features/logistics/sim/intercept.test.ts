@@ -7,7 +7,7 @@ import type { EntityHandle } from '../../../core/index';
 import type { SimConfig, SpawnInit } from '../../../kernel/index';
 import { Position } from '../../movement/sim/index';
 import { Interceptor } from './components';
-import { CARGO_CONSTRUCTION } from '../protocol';
+import { CARGO_CONSTRUCTION, CARGO_PRODUCTION, SLOT_EXPORT, UNMET_INTERCEPTED } from '../protocol';
 import {
   CYCLE,
   ENERGY,
@@ -152,5 +152,55 @@ describe('corridor interception', () => {
     const neutral = world({ interceptors: [raider(15.5, 4.5)], relations: [] });
     run(neutral.sim, CYCLE);
     expect(neutral.network(1).links.intercept[0]).toBe(0);
+  });
+
+  it('reports UNMET_INTERCEPTED on outbound and inbound slots when interception blocks quota', () => {
+    const w = makeWorld({
+      rows: FLAT,
+      factions: [1, 2],
+      relations: HOSTILE,
+      starts: [{ faction: toFactionId(1), stock: new Map([[ENERGY, 500]]) }],
+      entities: [
+        { parts: nodeParts(4, 4, WAREHOUSE) },
+        { parts: nodeParts(30, 4, RELAY) },
+        {
+          parts: consumerParts(31, 4, storeInit([demandSlot(ENERGY, 10_000, CARGO_CONSTRUCTION)])),
+        },
+        {
+          parts: consumerParts(
+            31,
+            5,
+            storeInit([
+              { cargo: ENERGY, cap: 10_000, amt: 5_000, cls: CARGO_PRODUCTION, flags: SLOT_EXPORT },
+            ]),
+          ),
+        },
+        // Two 5000-bp raiders reduce link quota to 0 while payer vehicles are idle.
+        raider(15.5, 4.5),
+        raider(18.5, 4.5),
+      ],
+    });
+    run(w.sim, CYCLE);
+    expect(w.inspect(2)?.slots[0]?.unmet).toBe('intercepted');
+    expect(w.inspect(3)?.slots[0]?.unmet).toBe('intercepted');
+    expect(w.network(1).unmet[UNMET_INTERCEPTED]).toBe(1);
+    expect(w.network(1).unmetExport[UNMET_INTERCEPTED]).toBe(1);
+
+    // Unintercepted zero-vehicle relay still reports no_capacity rather than intercepted.
+    const unintercepted = makeWorld({
+      rows: FLAT,
+      factions: [1, 2],
+      relations: HOSTILE,
+      starts: [{ faction: toFactionId(1), stock: new Map([[ENERGY, 500]]) }],
+      entities: [
+        { parts: nodeParts(4, 4, { ...WAREHOUSE, vehicles: 0 }) },
+        { parts: nodeParts(30, 4, RELAY) },
+        {
+          parts: consumerParts(31, 4, storeInit([demandSlot(ENERGY, 10_000, CARGO_CONSTRUCTION)])),
+        },
+      ],
+    });
+    run(unintercepted.sim, CYCLE);
+    expect(unintercepted.inspect(2)?.slots[0]?.unmet).toBe('no_capacity');
   });
 });

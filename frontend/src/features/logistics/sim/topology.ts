@@ -42,6 +42,10 @@ export interface FactionTopo {
   attachCost: Int32Array;
   // cell -> 1 when covered by some node's service radius.
   covered: Uint8Array;
+  // cell -> 1 when covered by 2+ operational nodes (gating cascading lookup).
+  multiCovered: Uint8Array;
+  // node index -> 1 when topologically linked to the faction warehouse.
+  warehouseReachable: Uint8Array;
   // Road-layer version the link multipliers were computed against.
   roadV: number;
   // Cells whose blocking could change this topology (ADR 0030): every
@@ -177,6 +181,7 @@ export function buildFactionTopo(
   const attach = new Int16Array(size).fill(-1);
   const attachCost = new Int32Array(size).fill(UNREACHABLE);
   const covered = new Uint8Array(size);
+  const multiCovered = new Uint8Array(size);
   for (let i = 0; i < sorted.length; i++) {
     const node = sorted[i] as TopoNode;
     const r = node.service;
@@ -203,6 +208,9 @@ export function buildFactionTopo(
         covered[cell] = 1;
         const last = Math.floor(d * 10);
         const prev = attach[cell] ?? -1;
+        if (prev >= 0) {
+          multiCovered[cell] = 1;
+        }
         if (
           prev < 0 ||
           last < (attachCost[cell] ?? 0) ||
@@ -210,6 +218,26 @@ export function buildFactionTopo(
         ) {
           attach[cell] = i;
           attachCost[cell] = last;
+        }
+      }
+    }
+  }
+
+  const warehouseReachable = new Uint8Array(sorted.length);
+  if (warehouse >= 0) {
+    warehouseReachable[warehouse] = 1;
+    const queue = [warehouse];
+    for (let head = 0; head < queue.length; head++) {
+      const u = queue[head] ?? -1;
+      for (const li of adj[u] ?? []) {
+        const link = links[li];
+        if (link === undefined) {
+          continue;
+        }
+        const v = link.a === u ? link.b : link.a;
+        if ((warehouseReachable[v] ?? 0) === 0) {
+          warehouseReachable[v] = 1;
+          queue.push(v);
         }
       }
     }
@@ -227,5 +255,17 @@ export function buildFactionTopo(
     }
   }
 
-  return { nodes: sorted, links, adj, warehouse, attach, attachCost, covered, roadV, sensitive };
+  return {
+    nodes: sorted,
+    links,
+    adj,
+    warehouse,
+    attach,
+    attachCost,
+    covered,
+    multiCovered,
+    warehouseReachable,
+    roadV,
+    sensitive,
+  };
 }

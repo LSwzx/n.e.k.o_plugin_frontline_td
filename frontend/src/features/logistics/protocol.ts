@@ -21,12 +21,14 @@ export const UNMET_NOT_COVERED = 1;
 export const UNMET_NO_STOCK = 2;
 export const UNMET_DISCONNECTED = 3;
 export const UNMET_NO_CAPACITY = 4;
+export const UNMET_INTERCEPTED = 5;
 export const UNMET_REASONS = [
   'none',
   'not_covered',
   'no_stock',
   'disconnected',
   'no_capacity',
+  'intercepted',
 ] as const;
 
 // Per-faction coverage layer id (u8, perFaction).
@@ -38,6 +40,7 @@ export const ROAD_LAYER_ID = 'frontline_td:logistics.road';
 // CargoStore slot flag bits.
 export const SLOT_EXPORT = 1;
 export const SLOT_SITE = 2;
+export const SLOT_FROM_RESERVE = 4;
 
 // Other features only emit these; logistics is the sole reader/resolver.
 // cargo is the content-registry index, amount is milli.
@@ -122,6 +125,7 @@ export type LogisticsSlotInspection = {
   class: CargoClassName;
   export: boolean;
   site: boolean;
+  fromReserve: boolean;
   unmet: UnmetReasonName;
 };
 
@@ -137,6 +141,7 @@ type LogisticsNodeInspection = {
 export type LogisticsInspection = {
   slots: LogisticsSlotInspection[];
   bottleneck: number;
+  bottleneckAt: { x: number; y: number } | null;
   attachedNode: number | null;
   node: LogisticsNodeInspection | null;
 };

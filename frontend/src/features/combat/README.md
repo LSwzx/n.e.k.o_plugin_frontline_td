@@ -7,9 +7,8 @@
 ## 公开接口
 - `sim/index.ts`：`createCombatModule()` 返回 `CombatModule`（附加
   公共查询 `nearestHostile`/`inWeaponReach`/`weaponRange`）；导出
-  `Health`、`healthFraction`（bp，供物流档位与快照通道）及部件工厂
-  `unitParts`/`structureParts`/`roadSegmentParts`（`Health` 满血、
-  `Targetable`、`Weapon`，经 `app/` 注入）。
+  `FireRate`（stat）、`Health`/`Weapon`、`healthFraction`（bp）及部件工厂
+  `unitParts`/`structureParts`/`roadSegmentParts`（经 `app/` 注入）。
 - `protocol.ts`：`DamageIntent`（本模块回读）、`CombatShot`/
   `CombatDied` 事件（`all` 可见）、检查器契约类型。
 - `content.ts`：`weaponSchema`（range/damage/cooldown/可选 `cost`，
@@ -33,10 +32,10 @@
   前查询时懒重建（消除跨 tick 脏读与读档差异），并在
   `combat_intent` 开火前无条件按移动后坐标重建；命中读取字段前仍用
   `ctx.has(...)` 校验回收 ID（ADR 0040 / ADR 0045）。
-- 无消耗武器无需 `CargoStore` 即可开火；有消耗武器需单格货槽余额
-  ≥ 弹药成本；开火发出 `DamageIntent`、可选 `ConsumeIntent` 与
-  `CombatShot`。`BeamsLayer` 仅当两端点均在观察者视野外时才隐藏
-  弹道（ADR 0039）。
+- 无消耗武器无需 `CargoStore` 即可开火；开火经 `ctx.stat(FireRate)` 判定
+  断电停火与冷却缩放（ADR 0066），有消耗武器需单格货槽余额 ≥ 成本；
+  开火发出 `DamageIntent`、可选 `ConsumeIntent` 与 `CombatShot`。
+  `BeamsLayer` 仅当两端点均在观察者视野外时才隐藏弹道（ADR 0039）。
 - 伤害按（目标 id，意图顺序）结算，单一 `applyDamage` 管线；
   hp 首次 ≤0 发一次 `CombatDied`。
 - `CombatDied` 在 cleanup 阶段先被 `movement.release_dead` 与
@@ -52,4 +51,5 @@
   [ADR 0045](../../../../docs/adr/0045-second-review-conventions.md)、
   [ADR 0047](../../../../docs/adr/0047-component-ownership-manifest.md)、
   [ADR 0062](../../../../docs/adr/0062-client-contribution-registry.md)、
-  [ADR 0065](../../../../docs/adr/0065-third-review-remediation-and-agent-guardrails.md)。
+  [ADR 0065](../../../../docs/adr/0065-third-review-remediation-and-agent-guardrails.md)、
+  [ADR 0066](../../../../docs/adr/0066-supply-triage-cascading-coverage-and-power-blackout.md)。

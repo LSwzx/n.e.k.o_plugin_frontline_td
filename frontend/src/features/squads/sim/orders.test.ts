@@ -2,10 +2,10 @@
 // engage and leash, resupply, reinforcement, gather launch, retarget,
 // and the per-squad stagger.
 import { describe, expect, it } from 'vitest';
-import { distance, handleId } from '../../../core/index';
+import { distance, handleId, toFactionId } from '../../../core/index';
 import type { EntityHandle } from '../../../core/index';
 import { loadContent } from '../../../content/index';
-import { Faction, InWorld } from '../../../kernel/index';
+import { Faction, InWorld, restoreSimulation } from '../../../kernel/index';
 import type { SimModule } from '../../../kernel/index';
 import { Health } from '../../combat/sim/index';
 import { CargoStore } from '../../logistics/sim/index';
@@ -62,8 +62,7 @@ describe('squads AI', () => {
   });
 
   it('low-battery squads resupply at a covered cell and resume at the return threshold', () => {
-    // ~25% battery: below the 3000 bp resupply threshold but above
-    // empty (a fully drained unit has zero move speed by design).
+    // ~25% battery: below the 3000 bp resupply threshold.
     const drained = (c: unknown, init: Record<string, number>) =>
       c === CargoStore && (init['cap0'] ?? 0) > 0
         ? { ...init, amt0: Math.floor((init['cap0'] ?? 0) / 4), since0: 1 }
@@ -779,5 +778,41 @@ describe('squads AI', () => {
     run(w, 250);
     expect(squad(w)?.order.kind).toBe('guard');
     expect(distance(w.pos(0).x, w.pos(0).y, 18.5, 6.5)).toBeLessThan(3);
+  });
+
+  it('resupply skips disconnected zero-reserve station for live warehouse coverage and survives 0-energy crawl + restore', () => {
+    const empty = (c: unknown, init: Record<string, number>) =>
+      c === CargoStore && (init['cap0'] ?? 0) > 0 ? { ...init, amt0: 0, since0: 1 } : init;
+    const energyIdx = loadContent().cargos.byId('frontline_td:energy')?.index ?? 0;
+    const f1 = toFactionId(1);
+    // Left (x=1): connected main_base (even starting with 0 warehouse energy stock
+    // so warehouseReachable must not oscillate). Right (x=24): isolated empty depot.
+    // Robot at (16, 10) is closer to (24, 10) depot than (1, 10) base's edge,
+    // and starts at 0 energy so it must crawl back toward main_base at 10% speed
+    // rather than retreating into the isolated empty depot.
+    const opts = {
+      entities: [
+        { parts: structureInit(BASE, 1, 8) },
+        { parts: structureInit(DEPOT, 24, 9) },
+        { parts: robotInit(ROBOT, 16, 10, empty), faction: 1 },
+      ],
+      starts: [{ faction: f1, units: [], stock: new Map([[energyIdx, 0]]) }],
+    };
+    const w = world(opts);
+    w.issue('frontline_td:squads.create', { units: [Number(w.handles[2])] });
+    w.issue('frontline_td:squads.order', { squad: 1, kind: 'advance', x: 20, y: 10 });
+    run(w, 120);
+    // Crawled west toward main_base instead of east toward the empty depot.
+    expect(w.pos(2).x).toBeLessThan(16);
+
+    // Mid-cycle serialize / restore keeps resupplyCovered deterministic.
+    const saved = w.sim.serialize();
+    const wCopy = world(opts);
+    const restored = restoreSimulation(wCopy.config, wCopy.modules, saved);
+    for (let t = 0; t < 200; t++) {
+      w.sim.step();
+      restored.step();
+    }
+    expect(restored.hash()).toBe(w.sim.hash());
   });
 });

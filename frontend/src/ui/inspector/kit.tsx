@@ -65,7 +65,8 @@ export function ModifiersSection({ modifiers }: { modifiers: Inspection['modifie
       <div className={styles['tagRow']}>
         {modifiers.map((m, i) => {
           const source = m.source.split('.').pop() ?? m.source;
-          const val = m.op === 'mul_bp' ? `×${m.value / 10000}` : `+${m.value}`;
+          const pct = Math.round(m.value / 100);
+          const val = m.op === 'mul_bp' ? `${pct >= 0 ? '+' : ''}${pct}%` : `+${m.value}`;
           return (
             <span key={i} className={cx(styles['tag'], styles['tagWarn'])}>
               {`${t(`mod.${source}`, { defaultValue: source })} ${val}`}

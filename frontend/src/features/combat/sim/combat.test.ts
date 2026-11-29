@@ -3,12 +3,14 @@
 // readers (goal release, footprint free), symmetry and save/restore.
 import { describe, expect, it } from 'vitest';
 import { MILLI } from '../../../core/index';
-import { restoreSimulation } from '../../../kernel/index';
+import type { EntityHandle, EntityId } from '../../../core/index';
+import { Faction, InWorld, defineModifier, restoreSimulation } from '../../../kernel/index';
 import type { SimModule } from '../../../kernel/index';
-import { CargoStore } from '../../logistics/sim/index';
+import { CargoStore, EnergyEmptyModifier, PowerOutModifier } from '../../logistics/sim/index';
 import { MoveCommand, MoveTarget } from '../../movement/sim/index';
 import { StructuresChannel } from '../../construction/protocol';
 import type { ConstructionStructures } from '../../construction/protocol';
+import { FireRate, Health } from './index';
 import { CombatDied, CombatShot, DamageIntent } from '../protocol';
 import {
   AMMO,
@@ -324,5 +326,112 @@ describe('symmetry and determinism', () => {
     run(b, 60);
     expect(b.sim.hash()).toBe(a.sim.hash());
     expect(b.hp(1)).toBe(a.hp(1));
+  });
+});
+
+describe('power blackout and FireRate modifier pipeline (ADR 0066)', () => {
+  it('turret ceases fire at 0 energy despite full ammo, gets PowerOut only (no MoveSpeed), and resumes on refill', () => {
+    // Spawn hostile after the initial tick-0 logistics cycle syncs PowerOutModifier
+    // on the 0-energy turret; it must fire 0 shots despite holding 40u ammo.
+    const spawnHostileTick1: SimModule = {
+      id: 'frontline_td:test.spawn_hostile',
+      install(builder) {
+        builder.system({
+          id: 'frontline_td:test.spawn_hostile.sys',
+          phase: 'command',
+          run(ctx) {
+            if (ctx.tick === 1) {
+              ctx.spawn([[Faction, { id: 2 }], [InWorld], ...robotInit(ROBOT, 14, 10)]);
+            }
+          },
+        });
+      },
+    };
+    const dry = makeWorld({
+      rows: FLAT,
+      factions: [1, 2],
+      entities: [{ parts: structureInit(TURRET, 10, 10, ammo(40_000, 0)) }],
+      extraModules: [spawnHostileTick1],
+    });
+    run(dry, CYCLE * 2);
+    const turretShotsDry = dry
+      .events(SHOT)
+      .filter((p) => (p as { from: number }).from === Number(dry.handles[0]));
+    expect(turretShotsDry).toHaveLength(0);
+    const dryInspect = dry.sim.inspect(F1, dry.handles[0] ?? (0 as EntityHandle));
+    const dryMods = dryInspect?.modifiers.map((m) => m.source) ?? [];
+    expect(dryMods).toContain(PowerOutModifier.id);
+    expect(dryMods).not.toContain(EnergyEmptyModifier.id);
+
+    // When connected to stocked main_base, energy refills on next cycle, PowerOut
+    // clears, and the turret opens fire.
+    const live = makeWorld({
+      rows: FLAT,
+      factions: [1, 2],
+      entities: [
+        { parts: structureInit(BASE, 2, 2) },
+        { parts: structureInit(TURRET, 8, 8, ammo(40_000, 0)) },
+        { parts: robotInit(ROBOT, 12, 8), faction: 2 },
+      ],
+      starts: [{ faction: F1, units: [], stock: new Map([[ENERGY, 50]]) }],
+    });
+    run(live, CYCLE * 3);
+    const turretShotsLive = live
+      .events(SHOT)
+      .filter((p) => (p as { from: number }).from === Number(live.handles[1]));
+    expect(turretShotsLive.length).toBeGreaterThan(0);
+    const liveMods =
+      live.sim
+        .inspect(F1, live.handles[1] ?? (0 as EntityHandle))
+        ?.modifiers.map((m) => m.source) ?? [];
+    expect(liveMods).not.toContain(PowerOutModifier.id);
+  });
+
+  it('scales weapon cooldown deterministically through FireRate modifiers', () => {
+    const DoubleRate = defineModifier('frontline_td:test.double_fire_rate', FireRate, 'mul_bp');
+    const boostModule: SimModule = {
+      id: 'frontline_td:test.fire_rate_boost',
+      install(builder) {
+        const boostW = builder.claimWriter(DoubleRate);
+        builder.system({
+          id: 'frontline_td:test.apply_fire_rate',
+          phase: 'orders',
+          run(ctx) {
+            if (ctx.tick === 1) {
+              for (const ent of ctx.query([Health])) {
+                const eid = ent as EntityId;
+                const h = ctx.handleOf(eid);
+                if (h !== null && !ctx.has(DoubleRate, eid)) {
+                  ctx.addComponent(boostW, h, { value: 10000 });
+                }
+              }
+            }
+          },
+        });
+      },
+    };
+    // Turret base cooldown is 8 ticks; +10000 bp (2x FireRate) halves cooldown to 4 ticks.
+    const fast = makeWorld({
+      rows: FLAT,
+      factions: [1, 2],
+      entities: [
+        { parts: structureInit(TURRET, 10, 10, ammo(40_000, 20_000)) },
+        { parts: structureInit(BASE, 14, 10), faction: 2 },
+      ],
+      extraModules: [boostModule],
+    });
+    const baseTarget = makeWorld({
+      rows: FLAT,
+      factions: [1, 2],
+      entities: [
+        { parts: structureInit(TURRET, 10, 10, ammo(40_000, 20_000)) },
+        { parts: structureInit(BASE, 14, 10), faction: 2 },
+      ],
+    });
+    run(baseTarget, 20);
+    run(fast, 20);
+    const shotsBase = baseTarget.events(SHOT).length;
+    const shotsFast = fast.events(SHOT).length;
+    expect(shotsFast).toBeGreaterThan(shotsBase);
   });
 });

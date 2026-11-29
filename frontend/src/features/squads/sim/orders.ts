@@ -139,7 +139,8 @@ export function updateSquad(
     releaseGuideIfActive(ctx, squad);
     // Re-evaluated every update: coverage can appear later, and
     // the nearest covered cell shifts as the squad moves.
-    const cell = nearestCovered(ctx, deps, squad.faction as FactionId, c.x, c.y);
+    const moveCls = ids[0] !== undefined ? (mover.cls[ids[0]] ?? 0) : undefined;
+    const cell = nearestCovered(ctx, deps, squad.faction as FactionId, c.x, c.y, moveCls);
     if (cell !== null) {
       ensureSquadSlotsAndEmitMove(ctx, deps, squad, memberInfos, c, cell.x, cell.y);
     }

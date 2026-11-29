@@ -24,7 +24,7 @@ const PLUGIN_ROOT = path.resolve(import.meta.dirname, '..', '..');
 
 const WHITELIST: RegExp[] = [
   /^(AGENTS|CLAUDE|README|CONTRIBUTING)\.md$/,
-  /^docs\/design\//,
+  /^docs\/design\/(architecture|game_design)\.md$/,
   /^docs\/adr\//,
   /^docs\/generated\//,
   /^frontend\/src\/features\/[^/]+\/README\.md$/,

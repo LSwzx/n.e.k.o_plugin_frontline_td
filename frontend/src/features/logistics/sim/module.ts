@@ -45,8 +45,11 @@ import {
   FixedAttach,
   Interceptor,
   LogisticsNode,
+  PowerOutModifier,
   SiteStore,
 } from './components';
+import { isCellResupplyLive } from './cascade';
+import { buildFactionTopo } from './topology';
 import type { FactionState, LogisticsEnv } from './env';
 import type { CargoFields, ModWriter } from './slots';
 import { sget } from './slots';
@@ -68,6 +71,9 @@ export interface LogisticsStart {
 export interface LogisticsOptions {
   // Injected health-band source (combat wires it in batch C).
   healthBp?: (ctx: SystemContext, id: EntityId) => number;
+  // Injected weapon presence check (sim-registry wires combat's Weapon;
+  // logistics must never import combat directly).
+  hasWeapon?: (ctx: SystemContext, id: EntityId) => boolean;
   starts?: readonly LogisticsStart[];
 }
 
@@ -79,6 +85,9 @@ export interface LogisticsModule extends SimModule {
   // Read-only queries for other features (safe inside commands).
   // True when cell x,y is inside the faction's service coverage.
   covered(ctx: SystemContext, faction: FactionId, x: number, y: number): boolean;
+  // True when cell x,y is covered by at least one node that is either
+  // linked to the faction warehouse or holding local energy reserve.
+  resupplyCovered(ctx: SystemContext, faction: FactionId, x: number, y: number): boolean;
   // Would a node with this top-left footprint/connect link to a
   // completed own node (same ring-distance rule as topology links)?
   connectsToNetwork(
@@ -172,6 +181,40 @@ export function createLogisticsModule(
       const cell = Math.floor(y) * terrain.width + Math.floor(x);
       return (ctx.layer(env.layerW.layer, faction)[cell] ?? 0) !== 0;
     },
+    resupplyCovered(ctx, faction, x, y) {
+      if (!terrain.inBounds(x, y)) {
+        return false;
+      }
+      const ids = collectNodeIds(ctx, faction);
+      const prev = topoNodeIds.get(faction);
+      let topo = topos.get(faction);
+      const stale =
+        topo === undefined ||
+        topoAllDirty ||
+        topoDirtyFactions.has(faction) ||
+        prev === undefined ||
+        prev.length !== ids.length ||
+        prev.some((v, i) => v !== ids[i]);
+      if (stale) {
+        // Pure read-only lazy build: never mutate `topoNodeIds` or write
+        // `ServiceLayer` here so `orders` before `logistics` (or post-restore)
+        // never perturbs cycle layer change tracking.
+        topo = buildFactionTopo(
+          nodeListOf(ctx, ids),
+          terrain,
+          env.groundCls,
+          env.roads,
+          env.roadMult,
+          env.roadVersion,
+        );
+        topos.set(faction, topo);
+        topoDirtyFactions.add(faction);
+      }
+      if (topo === undefined) {
+        return false;
+      }
+      return isCellResupplyLive(env, ctx, topo, x, y);
+    },
     connectsToNetwork(ctx, faction, footprint, connect) {
       const ids = collectNodeIds(ctx, faction);
       if (ids.length === 0) {
@@ -229,6 +272,7 @@ export function createLogisticsModule(
       const siteW: ComponentWriter<{ kind: 'u16' }> = builder.claimWriter(SiteStore);
       const lowW: ModWriter = builder.claimWriter(EnergyLowModifier);
       const emptyW: ModWriter = builder.claimWriter(EnergyEmptyModifier);
+      const powerOutW: ModWriter = builder.claimWriter(PowerOutModifier);
       const layerW: GridLayerWriter = builder.claimLayerWriter(ServiceLayer);
       const roadW: GridLayerWriter = builder.claimLayerWriter(RoadLayer);
       // Spawn-time attach only (road segment parts); no system writes it.
@@ -244,10 +288,12 @@ export function createLogisticsModule(
         dirt: db.logistics.roadLevels[0]?.multiplierBp ?? 10000,
         terrain,
         healthBp: options.healthBp ?? (() => 10000),
+        hasWeapon: options.hasWeapon ?? (() => false),
         cargoW,
         siteW,
         lowW,
         emptyW,
+        powerOutW,
         layerW,
         topos,
         topoNodeIds,

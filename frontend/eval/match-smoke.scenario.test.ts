@@ -22,10 +22,10 @@ const TICKS = 6000; // 5 minutes
 const SAMPLE_EVERY = 20; // 1 s
 const RESUPPLY_LIMIT = 120 * TPS; // continuous resupplying budget
 
-// Golden hash (main_base reserve-priority ore -> material refining enabled so
-// surplus warehouse ore feeds material production without starving power):
+// Golden hash (ADR 0066: two-pass lifeline triage, cascading multi-node
+// coverage, non-export lifeline blackout & live-supply squad retreat):
 // rule/content changes may legitimately change it — update with reason.
-const GOLDEN_HASH = '5c1646bf514c7f94';
+const GOLDEN_HASH = 'bb6a8d1783703f0e';
 
 describe('match smoke (proto_01, balanced bot vs director)', () => {
   it('plays 5 minutes: hash golden, waves launch, sane unit state', () => {

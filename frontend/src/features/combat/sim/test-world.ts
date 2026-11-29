@@ -28,7 +28,7 @@ import type { FactionStart } from '../../units/sim/index';
 import { structureParts as combatStructureParts, unitParts as combatUnitParts } from './parts';
 import { createCombatModule } from './module';
 import { createUnitsModule } from '../../units/sim/index';
-import { Health } from './components';
+import { Health, Weapon } from './components';
 import { makeGrid, must } from '../../../testing/index';
 
 const DB: ContentDb = loadContent();
@@ -141,7 +141,10 @@ export function buildWorld(opts: WorldOpts): BuiltWorld {
     pathing.api.invalidateCells(cells);
   });
   const movement = createMovementModule(terrain.api, pathing.api);
-  const logistics = createLogisticsModule(DB, terrain.api, { starts: opts.starts ?? [] });
+  const logistics = createLogisticsModule(DB, terrain.api, {
+    starts: opts.starts ?? [],
+    hasWeapon: (ctx, id) => ctx.has(Weapon, id),
+  });
   terrain.api.onBlockedChange((cells, blocked) => {
     logistics.blockersChanged(cells, blocked);
   });

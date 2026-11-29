@@ -151,11 +151,13 @@
 |---|---|---|
 | `CombatModule` | interface |  |
 | `createCombatModule` | function |  |
+| `FireRate` | stat def |  |
 | `Health` | component def |  |
 | `healthFraction` | function | hp fraction in basis points; entities without Health read as full. |
 | `roadSegmentParts` | function | Road-segment parts (E1): flat segment hp and a 0.5-cell hit radius. |
 | `structureParts` | function |  |
 | `unitParts` | function |  |
+| `Weapon` | component def |  |
 
 ## src/features/combat/ui/index.ts
 
@@ -285,9 +287,11 @@
 | `SERVICE_LAYER_ID` | const | Per-faction coverage layer id (u8, perFaction). |
 | `SetPrioritiesCommand` | command def |  |
 | `SLOT_EXPORT` | const | CargoStore slot flag bits. |
+| `SLOT_FROM_RESERVE` | const |  |
 | `SLOT_SITE` | const |  |
 | `StoreTransferPayload` | type | Other features only emit these; logistics is the sole reader/resolver. |
 | `UNMET_DISCONNECTED` | const |  |
+| `UNMET_INTERCEPTED` | const |  |
 | `UNMET_NO_CAPACITY` | const |  |
 | `UNMET_NO_STOCK` | const |  |
 | `UNMET_NONE` | const | Unmet-demand reason codes (CargoStore.unmet{i}). |
@@ -310,12 +314,13 @@
 | `createLogisticsModule` | function |  |
 | `EMPTY_CARGO` | const |  |
 | `EnergyEmptyModifier` | modifier def |  |
-| `EnergyLowModifier` | modifier def | Supply-state modifiers; the values come from the pack logistics config (lowSpeedBp) and the spec-fixed −10000 for empty. |
+| `EnergyLowModifier` | modifier def |  |
 | `exportStoreInit` | function | A CargoStore whose filled slots are pure export buffers (cargo, amt = cap = refund, export flag, since = tick + 1). |
 | `Interceptor` | component def | Interception strength (bp) this entity applies to hostile link quotas inside the corridor around link polylines. |
 | `LinkPath` | interface | The upgrade query for construction: the link polyline oriented upstream (warehouse side per the budget-free full tree) -> downstream, per-cell cumulative path cost, the upstream node's handle and the link index. |
 | `LogisticsModule` | interface |  |
 | `LogisticsNode` | component def | connect: max link path cost in cost units (cell = 10); service: coverage radius in cells; w/h: structure footprint (B1 uses it for link rings). |
+| `PowerOutModifier` | modifier def |  |
 | `roadSegmentParts` | function | Road-segment parts (E1): construction-class site slots for the segment's material cost and a FixedAttach pinning it to the project's upstream node. |
 | `sget` | function |  |
 | `structureParts` | function | Structure spawn parts for the two phases. |

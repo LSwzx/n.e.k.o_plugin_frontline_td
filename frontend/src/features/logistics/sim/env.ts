@@ -45,10 +45,12 @@ export interface LogisticsEnv {
   dirt: number;
   terrain: TerrainApi;
   healthBp: (ctx: SystemContext, id: EntityId) => number;
+  hasWeapon: (ctx: SystemContext, id: EntityId) => boolean;
   cargoW: ComponentWriter<CargoFields>;
   siteW: ComponentWriter<{ kind: 'u16' }>;
   lowW: ModWriter;
   emptyW: ModWriter;
+  powerOutW: ModWriter;
   layerW: GridLayerWriter;
   // Derived topology per faction (never serialized).
   topos: Map<number, FactionTopo>;

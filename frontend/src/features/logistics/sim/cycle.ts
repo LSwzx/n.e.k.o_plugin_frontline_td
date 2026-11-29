@@ -1,18 +1,20 @@
 // Per-cycle allocation (runs every cfg.cycleTicks ticks, offset 0):
-// rates first, then outbound demands, reserve fallback, inbound exports,
-// supply-state modifiers and link-utilization bookkeeping.
+// rates first, then two-pass lifeline triage + FIFO outbound demands across
+// cascading candidate attaches, reserve fallback, inbound exports,
+// non-export lifeline energy modifiers, and link-utilization bookkeeping.
 import type { EntityId, FactionId } from '../../../core/index';
 import { floorDiv } from '../../../core/index';
 import type { SystemContext } from '../../../kernel/index';
-import { Faction } from '../../../kernel/index';
+import { Faction, OPERATIONAL_EXCLUDE } from '../../../kernel/index';
 import { Mover, Position } from '../../movement/sim/index';
 import {
-  CARGO_RESERVE,
+  SLOT_EXPORT,
+  SLOT_FROM_RESERVE,
   UNMET_DISCONNECTED,
+  UNMET_INTERCEPTED,
   UNMET_NONE,
   UNMET_NOT_COVERED,
   UNMET_NO_CAPACITY,
-  UNMET_NO_STOCK,
 } from '../protocol';
 import {
   INF,
@@ -24,13 +26,22 @@ import {
   treePath,
   type BudgetTree,
 } from './alloc';
+import { candidateAttaches } from './cascade';
 import {
   CARGO_SLOTS,
   EMPTY_CARGO,
   EnergyEmptyModifier,
   EnergyLowModifier,
+  PowerOutModifier,
   CargoStore,
 } from './components';
+import {
+  deliverDemandToTarget,
+  finalizeDemandUnmet,
+  pathAllocationCap,
+  pickBetterFailure,
+  type DeliveryFailure,
+} from './delivery';
 import type { Attach, FactionState, LogisticsEnv } from './env';
 import { interceptReductions } from './intercept';
 import {
@@ -42,6 +53,7 @@ import {
   newFlow,
   rankDemands,
   utilization,
+  type Demand,
   type DirFlow,
 } from './flow';
 import { sget, sset, type CargoView } from './slots';
@@ -53,10 +65,12 @@ function applySlotRates(ctx: SystemContext, store: CargoView, faction: number, t
     if ((fac.id[id] ?? 0) !== faction) {
       continue;
     }
+    store.bottleneck[id] = 0;
     for (let i = 0; i < CARGO_SLOTS; i++) {
       if (sget(store, 'cargo', i, id) === EMPTY_CARGO) {
         continue;
       }
+      sset(store, 'flags', i, id, sget(store, 'flags', i, id) & ~SLOT_FROM_RESERVE);
       const cap = sget(store, 'cap', i, id);
       const amt = sget(store, 'amt', i, id);
       const next = Math.min(cap, Math.max(0, amt + sget(store, 'rate', i, id)));
@@ -91,52 +105,22 @@ function linkVolumeCaps(
   });
 }
 
-function pathAllocationCap(
-  topo: FactionTopo,
-  flow: DirFlow,
-  capDir: readonly number[],
-  path: readonly { payer: number; link: number }[],
-  attach: Attach,
-  vehicleLoadMilli: number,
-  dirt: number,
-): { capQ: number; bneck: number } {
-  let capQ = INF;
-  let bneck = attach.node;
-  for (const { payer, link } of path) {
-    const l = topo.links[link];
-    if (l === undefined) {
-      continue;
-    }
-    // Cap this allocation at the payer's remaining budget share AND
-    // the link's remaining intercepted volume for the cycle.
-    const linkLeft = Math.max(0, (capDir[link] ?? 0) - (flow.vol[link] ?? 0));
-    const qm = Math.min(qMax(flow.budgets[payer] ?? 0, l.cost, vehicleLoadMilli, l.m), linkLeft);
-    if (qm < capQ) {
-      capQ = qm;
-      bneck = payer;
-    }
-  }
-  if (attach.lastMile > 0) {
-    const qm = qMax(flow.budgets[attach.node] ?? 0, attach.lastMile, vehicleLoadMilli, dirt);
-    if (qm < capQ) {
-      capQ = qm;
-      bneck = attach.node;
-    }
-  }
-  return { capQ, bneck };
+function fillBpOf(store: CargoView, d: Demand): number {
+  const cap = Math.max(1, sget(store, 'cap', d.slot, d.id));
+  return floorDiv(sget(store, 'amt', d.slot, d.id) * 10000, cap);
 }
 
 // Why Not merge outbound & inbound:
 // Outbound demands and inbound exports differ structurally beyond direction:
-// 1. Outbound is gated by warehouse stock (`state.stock`), falls back to the
-//    attached node's `CARGO_RESERVE` slots via last-mile delivery, tracks
-//    shortages in `state.unmet`, and clears `store.bottleneck[id]` on success.
+// 1. Outbound is gated by warehouse stock (`state.stock`), runs two-pass
+//    lifeline triage, falls back across covering nodes' `CARGO_RESERVE` slots
+//    via last-mile delivery, and tracks shortages in `state.unmet` /
+//    `SLOT_FROM_RESERVE`.
 // 2. Inbound ships unbounded into warehouse stock (`state.stock += q`), uses
 //    reversed payer direction (`inbound = true`), has no reserve fallback,
-//    and tallies failures in `state.unmetExport` (leaving `store.bottleneck`
-//    untouched when unmet === UNMET_NONE).
+//    and tallies failures in `state.unmetExport`.
 // Keeping two dedicated loops avoids boolean-flag tangles while sharing
-// `pathAllocationCap` for the genuinely isomorphic path/budget cap math.
+// `pathAllocationCap` and `candidateAttaches` for the genuinely isomorphic math.
 function allocateOutbound(
   env: LogisticsEnv,
   ctx: SystemContext,
@@ -147,134 +131,125 @@ function allocateOutbound(
   fullB: readonly number[],
   outF: DirFlow,
   capOut: readonly number[],
+  red: readonly number[],
   faction: number,
 ): void {
-  const { cfg, dirt } = env;
   const pos = ctx.read(Position);
   const demands = collectDemands(ctx, store, faction, ctx.tick);
-  rankDemands(demands, state.priorities);
+  const attachCache = new Map<number, Attach[]>();
+  const attachesFor = (id: number): Attach[] => {
+    let list = attachCache.get(id);
+    if (list === undefined) {
+      list = candidateAttaches(env, ctx, topo, id, pos.x[id] ?? 0, pos.y[id] ?? 0);
+      attachCache.set(id, list);
+    }
+    return list;
+  };
 
+  const lifeline: Demand[] = [];
+  const rest: Demand[] = [];
   for (const d of demands) {
+    if (d.cls === 0) {
+      lifeline.push(d);
+    } else {
+      rest.push(d);
+    }
+  }
+
+  const sortLifeline = (): void => {
+    lifeline.sort(
+      (a, b) =>
+        fillBpOf(store, a) - fillBpOf(store, b) ||
+        a.since - b.since ||
+        a.id - b.id ||
+        a.slot - b.slot,
+    );
+  };
+
+  // Pass 1 (lifeline emergency floor): wake critically depleted slots to
+  // lowThresholdBp (30%) before any lifeline slot tops up to 100%.
+  sortLifeline();
+  for (const d of lifeline) {
     const cap = sget(store, 'cap', d.slot, d.id);
-    let need = cap - sget(store, 'amt', d.slot, d.id);
-    const attach = env.attachOf(ctx, topo, d.id, pos.x[d.id] ?? 0, pos.y[d.id] ?? 0);
-    if (attach === null) {
+    const floorAmt = floorDiv(cap * env.cfg.lowThresholdBp, 10000);
+    if (sget(store, 'amt', d.slot, d.id) >= floorAmt) {
+      continue;
+    }
+    const attaches = attachesFor(d.id);
+    if (attaches.length === 0) {
+      continue;
+    }
+    deliverDemandToTarget(
+      env,
+      ctx,
+      store,
+      topo,
+      state,
+      full,
+      fullB,
+      outF,
+      capOut,
+      red,
+      d,
+      attaches,
+      floorAmt,
+    );
+  }
+
+  // Pass 2 (lifeline top-up to 100%) and final unmet accounting.
+  sortLifeline();
+  for (const d of lifeline) {
+    const attaches = attachesFor(d.id);
+    if (attaches.length === 0) {
       sset(store, 'unmet', d.slot, d.id, UNMET_NOT_COVERED);
       state.unmet[UNMET_NOT_COVERED] = (state.unmet[UNMET_NOT_COVERED] ?? 0) + 1;
       continue;
     }
-    let unmet = UNMET_NONE;
-    let bottleneckId = 0;
-    while (need > 0) {
-      if ((state.stock[d.cargo] ?? 0) <= 0) {
-        unmet = UNMET_NO_STOCK;
-        break;
-      }
-      const tree = flowTree(outF, topo, false);
-      if (tree.reachable[attach.node] !== 1) {
-        if (full.reachable[attach.node] === 1) {
-          unmet = UNMET_NO_CAPACITY;
-          // First exhausted payer on the shortest full-graph path,
-          // warehouse -> out; -1 means the last mile is the limiter.
-          const broke = firstBrokePayer(topo, full, attach.node, false, outF.budgets);
-          bottleneckId = topo.nodes[broke < 0 ? attach.node : broke]?.id ?? 0;
-        } else {
-          unmet = UNMET_DISCONNECTED;
-        }
-        break;
-      }
-      const path = treePath(topo, tree, attach.node, false);
-      if (path === null) {
-        unmet = UNMET_DISCONNECTED;
-        break;
-      }
-      const { capQ, bneck } = pathAllocationCap(
-        topo,
-        outF,
-        capOut,
-        path,
-        attach,
-        cfg.vehicleLoadMilli,
-        dirt,
-      );
-      const q = Math.min(need, capQ, state.stock[d.cargo] ?? 0);
-      if (q <= 0) {
-        unmet = UNMET_NO_CAPACITY;
-        bottleneckId = topo.nodes[bneck]?.id ?? 0;
-        break;
-      }
-      sset(store, 'amt', d.slot, d.id, sget(store, 'amt', d.slot, d.id) + q);
-      state.stock[d.cargo] = (state.stock[d.cargo] ?? 0) - q;
-      need -= q;
-      for (const { payer, link } of path) {
-        const l = topo.links[link];
-        if (l === undefined) {
-          continue;
-        }
-        const t = travelCost(l.cost, q, cfg.vehicleLoadMilli, l.m);
-        chargeLink(outF, fullB, payer, link, t, q);
-        if ((outF.budgets[payer] ?? 0) <= 0) {
-          bottleneckId = topo.nodes[payer]?.id ?? 0;
-        }
-      }
-      if (attach.lastMile > 0) {
-        const t = travelCost(attach.lastMile, q, cfg.vehicleLoadMilli, dirt);
-        chargeLastMile(outF, attach.node, t);
-        if ((outF.budgets[attach.node] ?? 0) <= 0) {
-          bottleneckId = topo.nodes[attach.node]?.id ?? 0;
-        }
-      }
-    }
+    const cap = sget(store, 'cap', d.slot, d.id);
+    const failure = deliverDemandToTarget(
+      env,
+      ctx,
+      store,
+      topo,
+      state,
+      full,
+      fullB,
+      outF,
+      capOut,
+      red,
+      d,
+      attaches,
+      cap,
+    );
+    finalizeDemandUnmet(ctx, store, state, d, failure);
+  }
 
-    // Reserve fallback: remaining need draws from the attached node's
-    // own reserve slots, paying only the last mile.
-    if (need > 0) {
-      const nodeId = topo.nodes[attach.node]?.id;
-      if (nodeId !== undefined && ctx.has(CargoStore, nodeId as EntityId)) {
-        for (let i = 0; i < CARGO_SLOTS && need > 0; i++) {
-          if (nodeId === d.id && i === d.slot) {
-            continue;
-          }
-          if (sget(store, 'cargo', i, nodeId) !== d.cargo) {
-            continue;
-          }
-          if (sget(store, 'cls', i, nodeId) !== CARGO_RESERVE) {
-            continue; // reserve class only
-          }
-          const qm =
-            attach.lastMile > 0
-              ? qMax(outF.budgets[attach.node] ?? 0, attach.lastMile, cfg.vehicleLoadMilli, dirt)
-              : INF;
-          const q2 = Math.min(need, sget(store, 'amt', i, nodeId), qm);
-          if (q2 <= 0) {
-            continue;
-          }
-          sset(store, 'amt', i, nodeId, sget(store, 'amt', i, nodeId) - q2);
-          sset(store, 'amt', d.slot, d.id, sget(store, 'amt', d.slot, d.id) + q2);
-          if (attach.lastMile > 0) {
-            chargeLastMile(
-              outF,
-              attach.node,
-              travelCost(attach.lastMile, q2, cfg.vehicleLoadMilli, dirt),
-            );
-          }
-          need -= q2;
-        }
-      }
+  // Non-lifeline classes (construction, production, reserve) keep FIFO order.
+  rankDemands(rest, state.priorities);
+  for (const d of rest) {
+    const attaches = attachesFor(d.id);
+    if (attaches.length === 0) {
+      sset(store, 'unmet', d.slot, d.id, UNMET_NOT_COVERED);
+      state.unmet[UNMET_NOT_COVERED] = (state.unmet[UNMET_NOT_COVERED] ?? 0) + 1;
+      continue;
     }
-
-    if (unmet === UNMET_NONE && need > 0) {
-      unmet = UNMET_NO_STOCK;
-    }
-    sset(store, 'unmet', d.slot, d.id, unmet);
-    if (unmet !== UNMET_NONE) {
-      const bh = ctx.handleOf(bottleneckId as EntityId);
-      store.bottleneck[d.id] = bh === null ? 0 : Number(bh);
-      state.unmet[unmet] = (state.unmet[unmet] ?? 0) + 1;
-    } else {
-      store.bottleneck[d.id] = 0;
-      sset(store, 'unmet', d.slot, d.id, UNMET_NONE);
-    }
+    const cap = sget(store, 'cap', d.slot, d.id);
+    const failure = deliverDemandToTarget(
+      env,
+      ctx,
+      store,
+      topo,
+      state,
+      full,
+      fullB,
+      outF,
+      capOut,
+      red,
+      d,
+      attaches,
+      cap,
+    );
+    finalizeDemandUnmet(ctx, store, state, d, failure);
   }
 }
 
@@ -288,97 +263,134 @@ function allocateInbound(
   fullB: readonly number[],
   inF: DirFlow,
   capIn: readonly number[],
+  red: readonly number[],
   faction: number,
 ): void {
   const { cfg, dirt } = env;
   const pos = ctx.read(Position);
   for (const e of collectExports(ctx, store, faction)) {
-    // Export slots get the same unmet reasons as demands so the client
-    // can show "cannot ship home"; counted separately in unmetExport.
-    let unmet = UNMET_NONE;
-    let bottleneckId = 0;
-    const fail = (reason: number, bneckNode: number): void => {
-      unmet = reason;
-      bottleneckId = topo.nodes[bneckNode]?.id ?? 0;
-    };
-    const attach = env.attachOf(ctx, topo, e.id, pos.x[e.id] ?? 0, pos.y[e.id] ?? 0);
-    if (attach === null) {
-      unmet = UNMET_NOT_COVERED;
+    const attaches = ctx.has(Position, e.id as EntityId)
+      ? candidateAttaches(env, ctx, topo, e.id, pos.x[e.id] ?? 0, pos.y[e.id] ?? 0)
+      : (() => {
+          const single = env.attachOf(ctx, topo, e.id, 0, 0);
+          return single === null ? [] : [single];
+        })();
+    if (attaches.length === 0) {
+      sset(store, 'unmet', e.slot, e.id, UNMET_NOT_COVERED);
+      state.unmetExport[UNMET_NOT_COVERED] = (state.unmetExport[UNMET_NOT_COVERED] ?? 0) + 1;
+      continue;
     }
-    while (attach !== null && unmet === UNMET_NONE && sget(store, 'amt', e.slot, e.id) > 0) {
-      const tree = flowTree(inF, topo, true);
-      if (tree.reachable[attach.node] !== 1) {
-        if (full.reachable[attach.node] === 1) {
-          const broke = firstBrokePayer(topo, full, attach.node, true, inF.budgets);
-          fail(UNMET_NO_CAPACITY, broke < 0 ? attach.node : broke);
-        } else {
-          fail(UNMET_DISCONNECTED, attach.node);
+
+    let failure: DeliveryFailure = { unmet: UNMET_NONE, bottleneckId: 0 };
+    for (const attach of attaches) {
+      if (sget(store, 'amt', e.slot, e.id) <= 0) {
+        break;
+      }
+      while (sget(store, 'amt', e.slot, e.id) > 0) {
+        const tree = flowTree(inF, topo, true);
+        if (tree.reachable[attach.node] !== 1) {
+          if (full.reachable[attach.node] === 1) {
+            const broke = firstBrokePayer(topo, full, attach.node, true, inF.budgets);
+            failure = pickBetterFailure(
+              failure,
+              UNMET_NO_CAPACITY,
+              topo.nodes[broke < 0 ? attach.node : broke]?.id ?? 0,
+            );
+          } else {
+            failure = pickBetterFailure(
+              failure,
+              UNMET_DISCONNECTED,
+              topo.nodes[attach.node]?.id ?? 0,
+            );
+          }
+          break;
         }
-        break;
-      }
-      const path = treePath(topo, tree, attach.node, true);
-      if (path === null) {
-        fail(UNMET_DISCONNECTED, attach.node);
-        break;
-      }
-      const { capQ, bneck } = pathAllocationCap(
-        topo,
-        inF,
-        capIn,
-        path,
-        attach,
-        cfg.vehicleLoadMilli,
-        dirt,
-      );
-      const q = Math.min(sget(store, 'amt', e.slot, e.id), capQ);
-      if (q <= 0) {
-        fail(UNMET_NO_CAPACITY, bneck);
-        break;
-      }
-      sset(store, 'amt', e.slot, e.id, sget(store, 'amt', e.slot, e.id) - q);
-      state.stock[e.cargo] = (state.stock[e.cargo] ?? 0) + q;
-      for (const { payer, link } of path) {
-        const l = topo.links[link];
-        if (l === undefined) {
-          continue;
+        const path = treePath(topo, tree, attach.node, true);
+        if (path === null) {
+          failure = pickBetterFailure(
+            failure,
+            UNMET_DISCONNECTED,
+            topo.nodes[attach.node]?.id ?? 0,
+          );
+          break;
         }
-        chargeLink(inF, fullB, payer, link, travelCost(l.cost, q, cfg.vehicleLoadMilli, l.m), q);
-      }
-      if (attach.lastMile > 0) {
-        chargeLastMile(
+        const { capQ, bneck, intercepted } = pathAllocationCap(
+          topo,
           inF,
-          attach.node,
-          travelCost(attach.lastMile, q, cfg.vehicleLoadMilli, dirt),
+          capIn,
+          red,
+          path,
+          attach,
+          cfg.vehicleLoadMilli,
+          dirt,
         );
+        const q = Math.min(sget(store, 'amt', e.slot, e.id), capQ);
+        if (q <= 0) {
+          failure = pickBetterFailure(
+            failure,
+            intercepted ? UNMET_INTERCEPTED : UNMET_NO_CAPACITY,
+            topo.nodes[bneck]?.id ?? 0,
+          );
+          break;
+        }
+        sset(store, 'amt', e.slot, e.id, sget(store, 'amt', e.slot, e.id) - q);
+        state.stock[e.cargo] = (state.stock[e.cargo] ?? 0) + q;
+        for (const { payer, link } of path) {
+          const l = topo.links[link];
+          if (l === undefined) {
+            continue;
+          }
+          chargeLink(inF, fullB, payer, link, travelCost(l.cost, q, cfg.vehicleLoadMilli, l.m), q);
+        }
+        if (attach.lastMile > 0) {
+          chargeLastMile(
+            inF,
+            attach.node,
+            travelCost(attach.lastMile, q, cfg.vehicleLoadMilli, dirt),
+          );
+        }
       }
     }
-    sset(store, 'unmet', e.slot, e.id, unmet);
-    if (unmet !== UNMET_NONE) {
-      const bh = ctx.handleOf(bottleneckId as EntityId);
-      store.bottleneck[e.id] = bh === null ? 0 : Number(bh);
+
+    if (sget(store, 'amt', e.slot, e.id) <= 0) {
+      sset(store, 'unmet', e.slot, e.id, UNMET_NONE);
+    } else {
+      const unmet = failure.unmet === UNMET_NONE ? UNMET_NO_CAPACITY : failure.unmet;
+      sset(store, 'unmet', e.slot, e.id, unmet);
       state.unmetExport[unmet] = (state.unmetExport[unmet] ?? 0) + 1;
+      if ((store.bottleneck[e.id] ?? 0) === 0 && failure.bottleneckId > 0) {
+        const bh = ctx.handleOf(failure.bottleneckId as EntityId);
+        store.bottleneck[e.id] = bh === null ? 0 : Number(bh);
+      }
     }
   }
 }
 
-function syncMoverEnergyModifiers(
+function syncEnergyModifiers(
   env: LogisticsEnv,
   ctx: SystemContext,
   store: CargoView,
   faction: number,
 ): void {
-  const { cfg, energyIdx, lowW, emptyW } = env;
+  const { cfg, energyIdx, lowW, emptyW, powerOutW } = env;
   if (energyIdx < 0) {
     return;
   }
   const fac = ctx.read(Faction);
-  for (const id of ctx.query([CargoStore, Mover, Faction])) {
+  for (const id of ctx.query([CargoStore, Faction], OPERATIONAL_EXCLUDE)) {
     if ((fac.id[id] ?? 0) !== faction) {
       continue;
     }
+    // Scope to non-export lifeline energy slots only so depots, power plants,
+    // factories and mines never catch MoveSpeed or PowerOut penalties.
     let eSlot = -1;
     for (let i = 0; i < CARGO_SLOTS; i++) {
-      if (sget(store, 'cargo', i, id) === energyIdx) {
+      if (
+        sget(store, 'cargo', i, id) === energyIdx &&
+        sget(store, 'cls', i, id) === 0 &&
+        (sget(store, 'flags', i, id) & SLOT_EXPORT) === 0 &&
+        sget(store, 'cap', i, id) > 0
+      ) {
         eSlot = i;
         break;
       }
@@ -386,23 +398,39 @@ function syncMoverEnergyModifiers(
     if (eSlot < 0) {
       continue;
     }
-    const amt = sget(store, 'amt', eSlot, id);
-    const cap = sget(store, 'cap', eSlot, id);
-    const handle = ctx.handleOf(id as EntityId);
+    const eid = id as EntityId;
+    const handle = ctx.handleOf(eid);
     if (handle === null) {
       continue;
     }
-    const low = amt < floorDiv(cap * cfg.lowThresholdBp, 10000);
+    const amt = sget(store, 'amt', eSlot, id);
+    const cap = sget(store, 'cap', eSlot, id);
     const empty = amt === 0;
-    if (empty && !ctx.has(EnergyEmptyModifier, id as EntityId)) {
-      ctx.addComponent(emptyW, handle, { value: -10000 });
-    } else if (!empty && ctx.has(EnergyEmptyModifier, id as EntityId)) {
-      ctx.removeComponent(emptyW, handle);
+    const low = !empty && amt < floorDiv(cap * cfg.lowThresholdBp, 10000);
+
+    if (ctx.has(Mover, eid)) {
+      if (empty) {
+        if (!ctx.has(EnergyEmptyModifier, eid)) {
+          ctx.addComponent(emptyW, handle, { value: cfg.emptySpeedBp });
+        } else if ((ctx.read(EnergyEmptyModifier).value[id] ?? 0) !== cfg.emptySpeedBp) {
+          ctx.write(emptyW).value[id] = cfg.emptySpeedBp;
+        }
+      } else if (ctx.has(EnergyEmptyModifier, eid)) {
+        ctx.removeComponent(emptyW, handle);
+      }
+      if (low && !ctx.has(EnergyLowModifier, eid)) {
+        ctx.addComponent(lowW, handle, { value: cfg.lowSpeedBp });
+      } else if (!low && ctx.has(EnergyLowModifier, eid)) {
+        ctx.removeComponent(lowW, handle);
+      }
     }
-    if (!empty && low && !ctx.has(EnergyLowModifier, id as EntityId)) {
-      ctx.addComponent(lowW, handle, { value: cfg.lowSpeedBp });
-    } else if ((empty || !low) && ctx.has(EnergyLowModifier, id as EntityId)) {
-      ctx.removeComponent(lowW, handle);
+
+    if (env.hasWeapon(ctx, eid)) {
+      if (empty && !ctx.has(PowerOutModifier, eid)) {
+        ctx.addComponent(powerOutW, handle, { value: -10000 });
+      } else if (!empty && ctx.has(PowerOutModifier, eid)) {
+        ctx.removeComponent(powerOutW, handle);
+      }
     }
   }
 }
@@ -433,9 +461,9 @@ export function runCycle(env: LogisticsEnv, ctx: SystemContext, faction: number)
   const capOut = linkVolumeCaps(topo, full, fullB, red, cfg.vehicleLoadMilli, false);
   const capIn = linkVolumeCaps(topo, full, fullB, red, cfg.vehicleLoadMilli, true);
 
-  allocateOutbound(env, ctx, store, topo, state, full, fullB, outF, capOut, faction);
-  allocateInbound(env, ctx, store, topo, state, full, fullB, inF, capIn, faction);
-  syncMoverEnergyModifiers(env, ctx, store, faction);
+  allocateOutbound(env, ctx, store, topo, state, full, fullB, outF, capOut, red, faction);
+  allocateInbound(env, ctx, store, topo, state, full, fullB, inF, capIn, red, faction);
+  syncEnergyModifiers(env, ctx, store, faction);
 
   // Link utilization bookkeeping.
   const outU = utilization(outF, topo, full, fullB, false);
