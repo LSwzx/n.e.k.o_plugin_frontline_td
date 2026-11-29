@@ -1,9 +1,13 @@
 // Vision layer + memory + channel filtering tests (M5 batch B). The
 // shared world lives in ./test-world.ts.
 import { describe, expect, it } from 'vitest';
-import { restoreSimulation } from '../../../kernel/index';
+import { evaluateStat } from '../../../core/index';
+import { restoreSimulation, type SimModule } from '../../../kernel/index';
+import { Faction, InWorld } from '../../../kernel/index';
 import { StructuresChannel } from '../../construction/protocol';
 import type { ConstructionStructures } from '../../construction/protocol';
+import { VisionRange } from '../protocol';
+import { Vision } from './components';
 import {
   DEPOT,
   despawnFirstMover,
@@ -160,5 +164,118 @@ describe('omniscient + save/restore (M5 batch B)', () => {
     // structures channel (memory rows only list non-visible entries).
     const st = restored.snapshot(F1).channels[StructuresChannel.id] as ConstructionStructures;
     expect(structureKinds(st, DEPOT.index)).toBe(1);
+  });
+});
+
+describe('VisionRange stat scaling', () => {
+  it('scales unit sight radius logarithmically with diminishing returns', () => {
+    // Robot at (20,20) has base vision 7: cell (29,20) is dx=9 (>7), cell (31,20) is dx=11.
+    // +10000 rate_bp on log(scaleBp: 5000, pivotBp: 10000) -> +3465 bp -> floor(7 * 1.3465) = 9.
+    const w1 = makeWorld({
+      starts: [robotStart(1, 20, 20)],
+      modifiers: {
+        1: [{ stat: VisionRange.id, op: 'rate_bp', value: 10000, source: 'test:optics_1' }],
+      },
+    });
+    w1.run(1);
+    const l1 = w1.layer(F1);
+    expect(l1[20 * W + 29]).toBe(2);
+    expect(l1[20 * W + 30]).toBe(0);
+
+    // +30000 rate_bp -> ln(4)*5000 ≈ 6931 bp -> floor(7 * 1.6931) = 11 (sublinear vs 28).
+    const w2 = makeWorld({
+      starts: [robotStart(1, 20, 20)],
+      modifiers: {
+        1: [{ stat: VisionRange.id, op: 'rate_bp', value: 30000, source: 'test:optics_2' }],
+      },
+    });
+    w2.run(1);
+    const l2 = w2.layer(F1);
+    expect(l2[20 * W + 31]).toBe(2);
+    expect(l2[20 * W + 32]).toBe(0);
+  });
+
+  it('scales operational structure sight radius, clamps positive vision to >= 1, and preserves 0', () => {
+    // Depot at (20,20) has 2x2 footprint (centre 21,21) and base vision 4.
+    // +10000 rate_bp -> floor(4 * 1.3465) = 5 -> cell (26,21) is visible.
+    const zeroVisionEntity: SimModule = {
+      id: 'frontline_td:test.zero_vision',
+      install(builder) {
+        builder.onStart((ctx) => {
+          ctx.spawn([[Faction, { id: 1 }], [InWorld], [Vision, { radius: 0, x: 5, y: 5 }]]);
+        });
+      },
+    };
+    const w = makeWorld({
+      starts: [depotStart(1, 20, 20)],
+      modifiers: {
+        1: [{ stat: VisionRange.id, op: 'rate_bp', value: 10000, source: 'test:tower_optics' }],
+      },
+      extra: [zeroVisionEntity],
+    });
+    w.run(1);
+    const layer = w.layer(F1);
+    expect(layer[21 * W + 26]).toBe(2);
+    // Zero-radius Vision stays 0 (not clamped up to min 1).
+    expect(layer[5 * W + 5]).toBe(0);
+
+    // Extreme negative modifier clamps positive base vision to min 1 (own cell still visible).
+    const wMin = makeWorld({
+      starts: [robotStart(1, 20, 20)],
+      modifiers: {
+        1: [{ stat: VisionRange.id, op: 'add', value: -100, source: 'test:blind' }],
+      },
+    });
+    wMin.run(1);
+    const lMin = wMin.layer(F1);
+    expect(lMin[20 * W + 20]).toBe(2);
+    expect(lMin[20 * W + 21]).toBe(2);
+    expect(lMin[20 * W + 22]).toBe(0);
+  });
+
+  it('picks up dynamic modifier domain updates on the next recompute', () => {
+    const dynamicBonus: SimModule = {
+      id: 'frontline_td:test.dynamic_vision',
+      install(builder) {
+        const writer = builder.claimModifierDomain('test:dynamic_vision');
+        builder.system({
+          id: 'frontline_td:test.dynamic_vision.step',
+          phase: 'command',
+          run(ctx) {
+            if (ctx.tick === 3) {
+              ctx.setModifierDomain(writer, F1, [
+                { stat: VisionRange.id, op: 'add', value: 3, source: 'test:radar' },
+              ]);
+            }
+          },
+        });
+      },
+    };
+    const w = makeWorld({
+      starts: [robotStart(1, 20, 20)],
+      extra: [dynamicBonus],
+    });
+    w.run(1);
+    expect(w.layer(F1)[20 * W + 29]).toBe(0);
+    // Recompute runs every 5 ticks (ticks 1, 6, ...). Tick 3 sets +3 -> radius 10 at tick 6.
+    w.run(5);
+    expect(w.layer(F1)[20 * W + 30]).toBe(2);
+  });
+
+  it('caps VisionRange at 256 and clamps sim disc radius to w + h', () => {
+    expect(evaluateStat(VisionRange, 100, 1000, 0, [])).toBe(256);
+
+    // On a 40x40 grid, an uncapped +500 add modifier evaluates to 256 in VisionRange,
+    // and the sim clamps the stamped disc radius to w + h (80) without blowing up.
+    const w = makeWorld({
+      starts: [robotStart(1, 0, 0)],
+      modifiers: {
+        1: [{ stat: VisionRange.id, op: 'add', value: 500, source: 'test:orbital_scan' }],
+      },
+    });
+    w.run(1);
+    const layer = w.layer(F1);
+    expect(layer[0]).toBe(2);
+    expect(layer[(W - 1) * W + (W - 1)]).toBe(2);
   });
 });

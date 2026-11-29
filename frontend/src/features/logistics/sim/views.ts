@@ -8,6 +8,7 @@ import type { LogisticsInspection, LogisticsNetwork, LogisticsSlotInspection } f
 import {
   CARGO_CLASSES,
   CARGO_RESERVE,
+  MAX_CARGO_MILLI,
   SLOT_EXPORT,
   SLOT_FROM_RESERVE,
   SLOT_SITE,
@@ -17,6 +18,13 @@ import { candidateAttaches, nodeCanSupplyEnergy } from './cascade';
 import { CARGO_SLOTS, CargoStore, EMPTY_CARGO, LogisticsNode } from './components';
 import type { LogisticsEnv } from './env';
 import { sget } from './slots';
+
+function clampI32Milli(v: number): number {
+  if (!Number.isFinite(v) || v <= 0) {
+    return 0;
+  }
+  return v > MAX_CARGO_MILLI ? MAX_CARGO_MILLI : Math.trunc(v);
+}
 
 export function inspectLogistics(
   env: LogisticsEnv,
@@ -28,6 +36,7 @@ export function inspectLogistics(
   if (!hasStore && !hasNode) {
     return null;
   }
+  env.ensureToposHydrated(ctx);
   const store = ctx.read(CargoStore);
   const fac = ctx.read(Faction);
   const pos = ctx.read(Position);
@@ -98,6 +107,7 @@ export function networkSnapshot(
   ctx: SystemContext,
   observer: number,
 ): LogisticsNetwork {
+  env.ensureToposHydrated(ctx);
   const state = env.stateOf(observer);
   const topo = env.topos.get(observer);
   const priorities = [
@@ -169,10 +179,10 @@ export function networkSnapshot(
     links.outSat[i] = state.outSat[i] ?? 0;
     links.inSat[i] = state.inSat[i] ?? 0;
     links.m[i] = l.m;
-    links.quotaOut[i] = state.quotaOut[i] ?? 0;
-    links.quotaIn[i] = state.quotaIn[i] ?? 0;
-    links.volOut[i] = state.volOut[i] ?? 0;
-    links.volIn[i] = state.volIn[i] ?? 0;
+    links.quotaOut[i] = clampI32Milli(state.quotaOut[i] ?? 0);
+    links.quotaIn[i] = clampI32Milli(state.quotaIn[i] ?? 0);
+    links.volOut[i] = clampI32Milli(state.volOut[i] ?? 0);
+    links.volIn[i] = clampI32Milli(state.volIn[i] ?? 0);
     links.intercept[i] = state.intercept[i] ?? 0;
     links.pathOffsets[i] = off;
     for (const c of l.cells) {

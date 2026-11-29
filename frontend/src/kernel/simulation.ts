@@ -5,13 +5,22 @@ import type {
   Serializable,
   Snapshot,
 } from '../core/index';
-import { COMMAND_REJECTED, hashCanonical, s, toTick, validate } from '../core/index';
+import {
+  COMMAND_REJECTED,
+  FactionModifiersChannel,
+  FactionUnlocksChannel,
+  hashCanonical,
+  s,
+  toTick,
+  validate,
+} from '../core/index';
 import { createBuilder, finalizeBuilder } from './builder';
 import { createContext, emitChannel, structuralDeps } from './context';
+import { buildFactionModifiersSnapshot, buildFactionUnlocksSnapshot } from './domains';
 import type { ChannelState, SimInternals, SystemRecord } from './internals';
 import { createInternals, layerArray, resolve } from './internals';
 import { PHASES, phaseIndex } from './phases';
-import { Faction, InWorld, UnderConstruction } from './contracts';
+import { Faction, InWorld, SubjectTags, UnderConstruction } from './contracts';
 import { restoreState, serializeState } from './serialize';
 import { applyStructural } from './structural';
 import type { SimConfig, SimManifest, SimModule, Simulation, SystemContext } from './types';
@@ -211,6 +220,8 @@ function snapshotFor(i: SimInternals, ctx: SystemContext, observer: FactionId): 
   for (const [id, channel] of i.snapshotChannels) {
     channels[id] = channel.build(ctx, observer);
   }
+  channels[FactionModifiersChannel.id] = buildFactionModifiersSnapshot(i, observer);
+  channels[FactionUnlocksChannel.id] = buildFactionUnlocksSnapshot(i, observer);
   const events = i.tickEvents
     .filter(
       (event) =>
@@ -241,6 +252,20 @@ function snapshotFor(i: SimInternals, ctx: SystemContext, observer: FactionId): 
   return snapshot;
 }
 
+function runAfterStructuralHooks(i: SimInternals, ctx: SystemContext): void {
+  if (i.afterStructuralHooks.length === 0) {
+    return;
+  }
+  i.inAfterStructural = true;
+  try {
+    for (const hook of i.afterStructuralHooks) {
+      hook.fn(ctx);
+    }
+  } finally {
+    i.inAfterStructural = false;
+  }
+}
+
 function stepOnce(i: SimInternals, ctx: SystemContext): void {
   // Keep only events that still feed the cached (last completed) tick's
   // snapshots or the tick about to run.
@@ -264,6 +289,7 @@ function stepOnce(i: SimInternals, ctx: SystemContext): void {
   }
 
   applyStructural(i, structuralDeps(i));
+  runAfterStructuralHooks(i, ctx);
   trimChannels(i);
   i.lastChangedLayers = i.changedLayers;
   i.changedLayers = new Set();
@@ -273,11 +299,11 @@ function stepOnce(i: SimInternals, ctx: SystemContext): void {
 
 // Kernel-owned contract components report writer 'kernel' when no
 // module claimed them (UnderConstruction is claimed by construction).
-const KERNEL_COMPONENTS = new Set([Faction, InWorld, UnderConstruction]);
+const KERNEL_COMPONENTS = new Set([Faction, InWorld, UnderConstruction, SubjectTags]);
 
 function describeManifest(i: SimInternals): SimManifest {
   // 'kernel' is appended as a synthetic module so kernel-owned probes
-  // (kernel.tick, kernel.entities) appear in the manifest.
+  // (kernel.tick, kernel.entities) and reserved channels appear in the manifest.
   const modules: SimManifest['modules'] = [...i.moduleIds, 'kernel'].map((moduleId) => {
     const systems = i.systems
       .map((system, index) => ({ system, index }))
@@ -303,15 +329,21 @@ function describeManifest(i: SimInternals): SimManifest {
         .filter(([, v]) => v.moduleId === moduleId)
         .map(([k, v]) => ({ id: k, emits: [...v.emits].sort() }))
         .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    const channels =
+      moduleId === 'kernel'
+        ? [FactionModifiersChannel.id, FactionUnlocksChannel.id].sort()
+        : pick(i.snapshotChannels, (v) => v.moduleId);
     return {
       id: moduleId,
       systems,
       commands: pickEmitting(i.commandDefs),
       effects: pickEmitting(i.effects),
-      channels: pick(i.snapshotChannels, (v) => v.moduleId),
+      channels,
       states: pick(i.moduleStates, (v) => v.moduleId),
       inspectors: pick(i.inspectors, (v) => v.moduleId),
       probes: pick(i.probes, (v) => v.moduleId),
+      modifierDomains: pick(i.modifierDomainOwners, (owner) => owner),
+      unlockDomains: pick(i.unlockDomainOwners, (owner) => owner),
     };
   });
   const components: SimManifest['components'] = [...i.componentDefs.values()]
@@ -447,6 +479,9 @@ export function createSimulation(config: SimConfig, modules: readonly SimModule[
   }
   i.inOnStart = false;
   applyStructural(i, structuralDeps(i));
+  runAfterStructuralHooks(i, startCtx);
+  i.lastChangedLayers = i.changedLayers;
+  i.changedLayers = new Set();
   const sim = createSimulationFrom(i);
   // The initial (pre-tick-0) snapshot represents state before any step.
   i.snapshotCache = { tick: 0, byObserver: new Map() };

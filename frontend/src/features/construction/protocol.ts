@@ -1,7 +1,38 @@
-// Construction protocol (ADR 0012, ADR 0023): the place/activate/cancel
-// commands, the completion event, the per-observer structures/salvage
-// snapshot channels, and the shared state/reason codes.
-import { defineCommand, defineEvent, defineSnapshotChannel, s } from '../../core/index';
+// Construction protocol (ADR 0012, ADR 0023, ADR 0067): build stats,
+// place/activate/cancel commands, completion event, per-observer
+// structures/salvage/roadworks snapshot channels, and state/reason codes.
+import { defineCommand, defineEvent, defineSnapshotChannel, defineStat, s } from '../../core/index';
+
+// Build and demolish work rate in milli-work per tick (linear response, floor-quantized, min 0, max 2e9).
+export const BuildSpeed = defineStat('frontline_td:construction.build_speed', {
+  curve: { kind: 'linear' },
+  min: 0,
+  max: 2_000_000_000,
+  quantize: 'floor',
+  displayUnit: 'milli',
+});
+
+// Site material cost scale in basis points (hyperbolic curve, floor-quantized, [0, 1_000_000]).
+export const BuildCost = defineStat('frontline_td:construction.build_cost', {
+  curve: { kind: 'hyperbolic', capBp: 20000, halfAtBp: 10000 },
+  min: 0,
+  max: 1_000_000,
+  quantize: 'floor',
+  lowerIsBetter: true,
+  displayUnit: 'bp',
+});
+
+// Demolition salvage refund multiplier in milli cargo (sigmoid curve, floor-quantized, min 0, max 2e9).
+export const SalvageRate = defineStat('frontline_td:construction.salvage_rate', {
+  curve: { kind: 'sigmoid', maxGainBp: 10000, slopeBp: 10000 },
+  min: 0,
+  max: 2_000_000_000,
+  quantize: 'floor',
+  displayUnit: 'milli',
+});
+
+// Subject tags assigned to road-segment build entities and matched by RoadPanel previews.
+export const ROAD_SEGMENT_TAGS = ['frontline_td:kind.road_segment'] as const;
 
 // construction.place: kind is a structure content id; blueprint spawns a
 // reservation instead of a site.
@@ -81,10 +112,12 @@ export interface RoadWorks {
     level: Uint8Array;
   };
 }
+// Snapshot channel carrying live road-build segments and planned road projects per observer.
 export const RoadWorksChannel = defineSnapshotChannel<RoadWorks>(
   'frontline_td:construction.roadworks',
 );
 
+// Payload emitted when a construction site completes and becomes operational.
 export type ConstructionCompletedPayload = {
   handle: number;
   // Structure content index.
@@ -92,18 +125,26 @@ export type ConstructionCompletedPayload = {
   // Owning faction; required for 'issuer' visibility filtering.
   issuer: number;
 };
+
+// Event emitted when a construction site completes (visible to the owning issuer).
 export const ConstructionCompleted = defineEvent<ConstructionCompletedPayload>(
   'frontline_td:construction.completed',
   'issuer',
 );
 
-// Structures channel row states.
+// Structures channel row state: unactivated blueprint reservation.
 export const STATE_BLUEPRINT = 0;
+// Structures channel row state: activated blueprint waiting on placement blockers.
 export const STATE_WAITING = 1;
+// Structures channel row state: active construction site under construction.
 export const STATE_SITE = 2;
+// Structures channel row state: completed operational structure.
 export const STATE_OPERATIONAL = 3;
+// Structures channel row state: structure currently being demolished.
 export const STATE_DEMOLISHING = 4;
+// Structures channel row state: destroyed capture structure ruin awaiting capture.
 export const STATE_RUIN = 5;
+// Ordered display state names indexed by StructuresChannel state code.
 export const STATE_NAMES = [
   'blueprint',
   'waiting',
@@ -113,6 +154,7 @@ export const STATE_NAMES = [
   'ruin',
 ] as const;
 
+// Per-observer structures snapshot table covering blueprints, sites, operational structures, and ruins.
 export interface ConstructionStructures {
   handles: Float64Array;
   // Structure content index.
@@ -125,16 +167,23 @@ export interface ConstructionStructures {
   progressBp: Uint16Array;
   // 10000 until combat (batch C) adds health.
   hpBp: Uint16Array;
+  // BuildCost bp paid at spawn (0 for ruins and free rebuilds).
+  paidCostBp: Uint32Array;
 }
+
+// Snapshot channel carrying visible structures and own blueprints per observer.
 export const StructuresChannel = defineSnapshotChannel<ConstructionStructures>(
   'frontline_td:construction.structures',
 );
 
+// Per-observer salvage piles table carrying world positions.
 export interface ConstructionSalvage {
   handles: Float64Array;
   x: Float32Array;
   y: Float32Array;
 }
+
+// Snapshot channel carrying owner-visible salvage refund piles.
 export const SalvageChannel = defineSnapshotChannel<ConstructionSalvage>(
   'frontline_td:construction.salvage',
 );
@@ -145,6 +194,7 @@ export const CONSTRUCTION_INSPECTOR_ID = 'frontline_td:construction';
 // String state names corresponding to StructuresChannel row states.
 export type ConstructionStateName = (typeof STATE_NAMES)[number];
 
+// Converts a numeric StructuresChannel state code into its string state name.
 export function structureStateName(code: number): ConstructionStateName {
   return STATE_NAMES[code] ?? 'operational';
 }

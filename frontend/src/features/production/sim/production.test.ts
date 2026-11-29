@@ -2,9 +2,11 @@
 // missing inputs and on full outputs; miner placement requires its
 // deposit surface; recipes resolve by structure kind index.
 import { describe, expect, it } from 'vitest';
+import { restoreSimulation } from '../../../kernel/index';
 import { CargoStore } from '../../logistics/sim/index';
 import { LogisticsNetworkChannel, type LogisticsNetwork } from '../../logistics/protocol';
 import { PlaceCommand } from '../../construction/protocol';
+import { PRODUCTION_INSPECTOR_ID, ProductionSpeed } from '../protocol';
 import {
   CYCLE,
   ENERGY,
@@ -15,6 +17,7 @@ import {
   MINER,
   ORE,
   POWER_PLANT,
+  buildWorld,
   makeWorld,
   run,
   structureInit,
@@ -124,5 +127,75 @@ describe('main_base ore refining', () => {
     run(w, 1);
     expect(w.storeAmount(1, ORE)).toBe(5_000);
     expect(w.storeAmount(0, ORE)).toBe(0);
+  });
+});
+
+describe('ProductionSpeed stat and save/restore parity', () => {
+  it('scales cycle completion speed and reports tick-unit progress in inspector', () => {
+    // +100% ProductionSpeed (rate_bp: 10000) halves 40-tick miner recipe to 20 ticks.
+    const w = makeWorld({
+      rows: FLAT,
+      entities: [{ parts: structureInit(MINER, 10, 10, stocked(10000, 0)) }],
+      modifiers: [
+        { stat: ProductionSpeed.id, op: 'rate_bp', value: 10000, source: 'test:overclock' },
+      ],
+    });
+    run(w, 10);
+    const mid = w.inspect(0, PRODUCTION_INSPECTOR_ID) as {
+      state: string;
+      progress: number;
+      total: number;
+    };
+    expect(mid.state).toBe('producing');
+    expect(mid.progress).toBe(20);
+    expect(mid.total).toBe(40);
+    // Completes on tick 20; DepositIntent resolves on tick 21.
+    run(w, 10);
+    expect(w.storeAmount(0, ORE)).toBe(0);
+    run(w, 1);
+    expect(w.storeAmount(0, ORE)).toBe(1000);
+  });
+
+  it('stalls without consuming inputs when ProductionSpeed is 0', () => {
+    const w = makeWorld({
+      rows: FLAT,
+      entities: [{ parts: structureInit(MINER, 10, 10, stocked(10000, 0)) }],
+      modifiers: [{ stat: ProductionSpeed.id, op: 'rate_bp', value: -10000, source: 'test:halt' }],
+    });
+    run(w, 45);
+    expect(w.storeAmount(0, ENERGY)).toBe(10000);
+    expect(w.storeAmount(0, ORE)).toBe(0);
+    const section = w.inspect(0, PRODUCTION_INSPECTOR_ID) as { state: string; progress: number };
+    expect(section.state).toBe('ready');
+    expect(section.progress).toBe(0);
+  });
+
+  it('preserves fractional milli-work progress across save/restore', () => {
+    // -50% ProductionSpeed (500 milli-work/tick): 40,000 / 500 = 80 ticks.
+    // Save after the first logistics cycle (tick 22) and restore into a fresh world.
+    const mods = [
+      { stat: ProductionSpeed.id, op: 'rate_bp' as const, value: -5000, source: 'test:parity' },
+    ];
+    const wA = makeWorld({
+      rows: FLAT,
+      entities: [{ parts: structureInit(MINER, 10, 10, stocked(10000, 0)) }],
+      modifiers: mods,
+    });
+    const wB = buildWorld({
+      rows: FLAT,
+      entities: [{ parts: structureInit(MINER, 10, 10, stocked(10000, 0)) }],
+      modifiers: mods,
+    });
+    run(wA, 22);
+    const saved = wA.sim.serialize();
+    const restored = restoreSimulation(wB.config, wB.modules, saved);
+    wB.attach(restored);
+    // Note: spawner.onStart populated wA.handles[0]; mirror handle 0 for storeAmount readout.
+    wB.handles.push(...wA.handles);
+    run(wA, 59);
+    run(wB, 59);
+    expect(wB.sim.hash()).toBe(wA.sim.hash());
+    expect(wB.storeAmount(0, ORE)).toBe(1000);
+    expect(wA.storeAmount(0, ORE)).toBe(1000);
   });
 });

@@ -2,7 +2,7 @@
 // profiles are shared between units and structures, and structures add
 // the node profile (cells -> cost units) and the construction build
 // profile (units -> milli, seconds -> ticks).
-import { s } from '../core/index';
+import { contentId, s } from '../core/index';
 import type { ContentId } from '../core/index';
 import type { Infer } from '../core/index';
 import { MILLI, TICKS_PER_SECOND } from '../core/index';
@@ -102,6 +102,8 @@ export interface ResolvedStructure {
   // Seeded into every other faction's structure memory on the first
   // vision tick (outpost, hive).
   visionLandmark?: boolean;
+  readonly tags: readonly ContentId[];
+  readonly requiresUnlock?: ContentId;
 }
 
 // Capture profile resolved to ticks and squared radius (cells²) for
@@ -127,7 +129,20 @@ export const structureSchema = s.object({
   // Faction core structure flag — modes read it via the Core component,
   // never by content id.
   core: s.optional(s.bool()),
+  tags: s.optional(s.array(s.contentId(), { maxLength: 32 })),
+  requiresUnlock: s.optional(s.contentId()),
 });
+
+const TAG_KIND_STRUCTURE = contentId('frontline_td:kind.structure');
+const TAG_ROLE_COMBAT = contentId('frontline_td:role.combat');
+const TAG_ROLE_TURRET = contentId('frontline_td:role.turret');
+const TAG_ROLE_LOGISTICS = contentId('frontline_td:role.logistics');
+const TAG_ROLE_PRODUCER = contentId('frontline_td:role.producer');
+const TAG_ROLE_CORE = contentId('frontline_td:role.core');
+
+export function canonicalTags(tags: readonly ContentId[]): readonly ContentId[] {
+  return [...new Set(tags)].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+}
 
 export type StoreResolver = (
   owner: string,
@@ -300,6 +315,16 @@ export function resolveStructures(
         ? undefined
         : resolveProducer(entry.id, entry.producer, cargoIndex, unitIndex, errors);
     const weapon = resolveWeapon(`structures: '${entry.id}'`, entry.weapon, cargoIndex, errors);
+    const tags = canonicalTags([
+      entry.id,
+      TAG_KIND_STRUCTURE,
+      ...(build !== undefined ? [contentId(`frontline_td:cat.${build.category}`)] : []),
+      ...(weapon !== undefined ? [TAG_ROLE_COMBAT, TAG_ROLE_TURRET] : []),
+      ...(node !== undefined ? [TAG_ROLE_LOGISTICS] : []),
+      ...(producer !== undefined ? [TAG_ROLE_PRODUCER] : []),
+      ...(entry.core === true ? [TAG_ROLE_CORE] : []),
+      ...(entry.tags ?? []),
+    ]);
     return {
       id: entry.id,
       index,
@@ -309,6 +334,8 @@ export function resolveStructures(
         silhouette: entry.visual.silhouette ?? 'block',
         glyph: entry.visual.glyph ?? 'none',
       },
+      tags,
+      ...(entry.requiresUnlock !== undefined ? { requiresUnlock: entry.requiresUnlock } : {}),
       ...(entry.hp !== undefined ? { hp: entry.hp } : {}),
       ...(build !== undefined ? { build } : {}),
       ...(requiresDeposit !== undefined ? { requiresDeposit } : {}),

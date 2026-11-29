@@ -3,6 +3,7 @@
 // handles are skipped and an all-invalid batch rejects 'no_targets'.
 import type { ContentDb, ResolvedStructure } from '../../../content/index';
 import type { EntityHandle } from '../../../core/index';
+import { MILLI } from '../../../core/index';
 import type { SimBuilder } from '../../../kernel/index';
 import { Faction, InWorld } from '../../../kernel/index';
 import { ActivateCommand, CancelCommand, PlaceCommand } from '../protocol';
@@ -32,6 +33,10 @@ export function registerConstructionCommands(
       ctx.reject('not_buildable');
       return;
     }
+    if (!ctx.isUnlocked(issuer, kind.requiresUnlock)) {
+      ctx.reject('locked');
+      return;
+    }
     const rule = placementRule(kind);
     const view = placementView(env, ctx, issuer);
     const fc = checkFootprint(rule, payload.x, payload.y, view);
@@ -59,19 +64,26 @@ export function registerConstructionCommands(
     const bp = ctx.read(Blueprint);
     const fac = ctx.read(Faction);
     const targets: number[] = [];
+    let sawLocked = false;
     for (const h of new Set(payload.blueprints)) {
       const id = ctx.resolve(h as EntityHandle);
       if (
-        id !== null &&
-        ctx.has(Blueprint, id) &&
-        (fac.id[id] ?? 0) === issuer &&
-        (bp.activated[id] ?? 0) === 0
+        id === null ||
+        !ctx.has(Blueprint, id) ||
+        (fac.id[id] ?? 0) !== issuer ||
+        (bp.activated[id] ?? 0) !== 0
       ) {
-        targets.push(id);
+        continue;
       }
+      const kind = db.structures.byIndex(bp.kind[id] ?? 0);
+      if (!ctx.isUnlocked(issuer, kind?.requiresUnlock)) {
+        sawLocked = true;
+        continue;
+      }
+      targets.push(id);
     }
     if (targets.length === 0) {
-      ctx.reject('no_targets');
+      ctx.reject(sawLocked ? 'locked' : 'no_targets');
       return;
     }
     const w = ctx.write(env.blueprintW);
@@ -145,9 +157,10 @@ export function registerConstructionCommands(
     for (const t of demolish) {
       env.pendingDemolish.add(t.id);
       ctx.addComponent(env.ucW, t.handle);
+      const demolishTicks = Math.max(1, t.kind.build?.demolishTicks ?? 1);
       ctx.addComponent(env.constructionW, t.handle, {
         progress: 0,
-        total: t.kind.build?.demolishTicks ?? 1,
+        total: demolishTicks * MILLI,
         mode: MODE_DEMOLISH,
       });
     }

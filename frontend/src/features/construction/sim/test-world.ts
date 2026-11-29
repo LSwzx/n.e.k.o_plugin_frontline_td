@@ -46,7 +46,10 @@ const SURFACES: ResolvedSurface[] = [
 // Spawn a completed structure entity raw (as the app would get from
 // start.structures after onStart): parts + the Structure marker.
 export function structureInit(kind: ResolvedStructure, x: number, y: number): SpawnInit {
-  return [[Structure, { kind: kind.index, x, y }], ...structureParts(kind, x, y, 'complete', 0)];
+  return [
+    [Structure, { kind: kind.index, x, y, paidCostBp: 10000 }],
+    ...structureParts(kind, x, y, 'complete', 0),
+  ];
 }
 
 // A mover entity for units_in_way tests.
@@ -61,6 +64,7 @@ interface TestEnt {
 
 export interface WorldOpts {
   rows: string[];
+  db?: ContentDb;
   entities?: readonly TestEnt[];
   starts?: readonly FactionStart[];
   factions?: readonly number[];
@@ -108,6 +112,7 @@ export interface BuiltWorld {
 }
 
 export function buildWorld(opts: WorldOpts): BuiltWorld {
+  const db = opts.db ?? DB;
   const grid = makeGrid(opts.rows);
   const terrain = createTerrainModule(grid, SURFACES);
   const pathing = createPathingModule(terrain.api, 1);
@@ -115,11 +120,11 @@ export function buildWorld(opts: WorldOpts): BuiltWorld {
     pathing.api.invalidateCells(cells);
   });
   const movement = createMovementModule(terrain.api, pathing.api);
-  const logistics = createLogisticsModule(DB, terrain.api, { starts: opts.starts ?? [] });
+  const logistics = createLogisticsModule(db, terrain.api, { starts: opts.starts ?? [] });
   terrain.api.onBlockedChange((cells, blocked) => {
     logistics.blockersChanged(cells, blocked);
   });
-  const construction = createConstructionModule(DB, terrain.api, logistics, {
+  const construction = createConstructionModule(db, terrain.api, logistics, {
     structureParts: [structureParts, ...(opts.structureParts ?? [])],
     ...(opts.segmentParts !== undefined ? { segmentParts: opts.segmentParts } : {}),
     ruinParts: opts.ruinParts ?? [],

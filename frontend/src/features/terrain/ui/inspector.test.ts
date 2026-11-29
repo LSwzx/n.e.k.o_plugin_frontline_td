@@ -99,6 +99,7 @@ describe('terrain inspector subject', () => {
       state: Uint8Array.from([STATE_OPERATIONAL]),
       progressBp: Uint16Array.from([10000]),
       hpBp: Uint16Array.from([10000]),
+      paidCostBp: Uint32Array.from([10000]),
     };
     const snap = makeSnapshot(
       { [StructuresChannel.id]: hostileOutpost },

@@ -85,6 +85,7 @@ export function linkPath(
   a: number,
   b: number,
 ): LinkPath | null {
+  env.ensureToposHydrated(ctx);
   const topo = env.topos.get(faction);
   if (topo === undefined) {
     return null;

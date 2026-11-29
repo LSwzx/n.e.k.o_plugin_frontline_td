@@ -29,11 +29,18 @@ describe('content-id', () => {
     });
   });
 
-  it('rejects malformed content ids', () => {
+  it('rejects malformed content ids and ids longer than 128 characters', () => {
     expect(parseContentId('nosep')).toBeNull();
     expect(parseContentId('Pack:x')).toBeNull();
     expect(parseContentId('pack:Bad Name')).toBeNull();
     expect(parseContentId('pack:')).toBeNull();
+    const ok128 = `pack:${'a'.repeat(123)}`;
+    const tooLong129 = `pack:${'a'.repeat(124)}`;
+    expect(ok128.length).toBe(128);
+    expect(tooLong129.length).toBe(129);
+    expect(parseContentId(ok128)).toEqual({ pack: 'pack', name: 'a'.repeat(123) });
+    expect(parseContentId(tooLong129)).toBeNull();
+    expect(() => contentId(tooLong129)).toThrow();
   });
 
   it('contentId throws on invalid input and brands valid input', () => {

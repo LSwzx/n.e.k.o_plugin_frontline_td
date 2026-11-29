@@ -263,6 +263,7 @@ describe('extendRoadSelection', () => {
         state: new Uint8Array(m).fill(3),
         progressBp: new Uint16Array(m).fill(10000),
         hpBp: new Uint16Array(m).fill(10000),
+        paidCostBp: new Uint32Array(m).fill(10000),
       };
       channels[StructuresChannel.id] = ch;
     }

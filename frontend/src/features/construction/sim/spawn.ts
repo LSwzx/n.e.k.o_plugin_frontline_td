@@ -3,9 +3,9 @@
 // a start and to report a waiting reason.
 import type { ResolvedStructure } from '../../../content/index';
 import type { EntityHandle, EntityId, FactionId } from '../../../core/index';
-import { floorDiv, handleId } from '../../../core/index';
+import { MILLI, handleId } from '../../../core/index';
 import type { SpawnInit, SystemContext } from '../../../kernel/index';
-import { Faction, InWorld, UnderConstruction } from '../../../kernel/index';
+import { Faction, InWorld, SubjectTags, UnderConstruction } from '../../../kernel/index';
 import {
   CARGO_SLOTS,
   CargoStore,
@@ -15,6 +15,7 @@ import {
 } from '../../logistics/sim/index';
 import { SLOT_SITE } from '../../logistics/protocol';
 import { Mover, Position } from '../../movement/sim/index';
+import { BuildCost } from '../protocol';
 import { Blueprint, Construction, Core, MODE_BUILD, Ruin, Salvage, Structure } from './components';
 import type { ConstructionEnv } from './env';
 import {
@@ -39,24 +40,23 @@ export function spawnStructure(
   x: number,
   y: number,
   phase: StructurePhase,
-  // Site build total override: capture rebuilds use rebuildTicks
-  // because the structure has no build cost (time-only progress).
-  totalTicks?: number,
+  // Optional overrides: capture rebuilds supply rebuildTicks and freeSite: true
+  // because captured ruins rebuild with zero material cost.
+  opts?: { totalTicks?: number; freeSite?: boolean },
 ): EntityHandle {
+  const paidCostBp =
+    opts?.freeSite === true ? 0 : ctx.factionStat(faction, BuildCost, 10000, kind.tags);
+  const siteTicks = Math.max(1, opts?.totalTicks ?? kind.build?.timeTicks ?? 1);
+  const total = Math.min(2_000_000_000, siteTicks * MILLI);
   const init: SpawnInit = [
     [Faction, { id: faction }],
     [InWorld],
-    [Structure, { kind: kind.index, x, y }],
-    ...env.parts.flatMap((p) => p(kind, x, y, phase, ctx.tick)),
+    [SubjectTags, { id: ctx.internTags(kind.tags) }],
+    [Structure, { kind: kind.index, x, y, paidCostBp }],
+    ...env.parts.flatMap((p) => p(kind, x, y, phase, ctx.tick, paidCostBp)),
     ...(phase === 'complete' && kind.core === true ? ([[Core]] as const) : []),
     ...(phase === 'site'
-      ? ([
-          [UnderConstruction],
-          [
-            Construction,
-            { progress: 0, total: totalTicks ?? kind.build?.timeTicks ?? 1, mode: MODE_BUILD },
-          ],
-        ] as const)
+      ? ([[UnderConstruction], [Construction, { progress: 0, total, mode: MODE_BUILD }]] as const)
       : []),
   ];
   const handle = ctx.spawn(init);
@@ -77,14 +77,14 @@ export function spawnRuin(
 ): EntityHandle {
   return ctx.spawn([
     [InWorld],
-    [Structure, { kind: kind.index, x, y }],
+    [Structure, { kind: kind.index, x, y, paidCostBp: 0 }],
     [Ruin],
     [Position, { x: x + kind.footprint.w / 2, y: y + kind.footprint.h / 2 }],
     ...env.ruinParts.flatMap((p) => p(kind, x, y)),
   ]);
 }
 
-// Spawn a blueprint (Faction + Blueprint only) and reserve its cells.
+// Spawn a blueprint (Faction + SubjectTags + Blueprint) and reserve its cells.
 export function spawnBlueprint(
   env: ConstructionEnv,
   ctx: SystemContext,
@@ -95,6 +95,7 @@ export function spawnBlueprint(
 ): EntityHandle {
   const handle = ctx.spawn([
     [Faction, { id: faction }],
+    [SubjectTags, { id: ctx.internTags(kind.tags) }],
     [Blueprint, { kind: kind.index, x, y, activated: 0, orderTick: 0 }],
   ]);
   const id = handleId(handle);
@@ -185,7 +186,7 @@ export function deliveredAllowed(ctx: SystemContext, id: number, total: number):
       }
     }
   }
-  return required > 0 ? floorDiv(total * delivered, required) : total;
+  return required > 0 ? Number((BigInt(total) * BigInt(delivered)) / BigInt(required)) : total;
 }
 
 // Refund slots for a cancelled site: every delivered site-slot amount.

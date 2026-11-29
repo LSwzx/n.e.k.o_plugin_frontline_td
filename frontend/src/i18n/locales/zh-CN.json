@@ -187,7 +187,8 @@
     "capture_progress": "占领进度 {{pct}}%",
     "node_summary": "节点 连接 {{connect}} · 服务 {{service}} · 车辆 {{vehicles}}",
     "warehouse_tag": "仓库",
-    "bottleneck_at": "瓶颈 ({{x}}, {{y}})"
+    "bottleneck_at": "瓶颈 ({{x}}, {{y}})",
+    "waiting_locked": "等待：未解锁"
   },
   "surface": {
     "ground": "平地",
@@ -260,6 +261,7 @@
     "invalid_order": "优先级无效",
     "invalid_units": "单位无效",
     "no_squad": "小队不存在",
+    "locked": "尚未解锁",
     "none": "-"
   },
   "suggest": {
@@ -282,7 +284,8 @@
     "ready": "就绪",
     "producing": "生产中",
     "waiting_inputs": "等待原料",
-    "output_full": "产物已满"
+    "output_full": "产物已满",
+    "locked": "未解锁"
   },
   "class": {
     "lifeline": "生命线",
@@ -294,6 +297,52 @@
     "energy_low": "能量不足",
     "energy_empty": "能量耗尽",
     "power_out": "断电停火"
+  },
+  "mod_scope": {
+    "faction": "阵营"
+  },
+  "mod_curve": {
+    "linear": "线性",
+    "hyperbolic": "双曲",
+    "log": "对数",
+    "sigmoid": "S型",
+    "tanh": "tanh"
+  },
+  "stat": {
+    "combat": {
+      "fire_rate": "射速",
+      "attack_damage": "攻击伤害",
+      "damage_taken": "承受伤害",
+      "weapon_shot_cost": "射击消耗",
+      "weapon_range": "射程",
+      "max_health": "生命上限"
+    },
+    "movement": {
+      "speed": "移动速度"
+    },
+    "logistics": {
+      "vehicle_load": "车辆运力",
+      "supply_upkeep": "补给消耗",
+      "cargo_capacity": "货仓容量"
+    },
+    "construction": {
+      "build_speed": "建造速度",
+      "build_cost": "建造成本",
+      "salvage_rate": "拆解回收率"
+    },
+    "production": {
+      "speed": "生产速度"
+    },
+    "capture": {
+      "speed": "占领速度"
+    },
+    "vision": {
+      "range": "视野范围"
+    },
+    "assault": {
+      "director_wave_cap": "波次上限",
+      "director_breather": "波次间隔"
+    }
   },
   "stock": {
     "per_sec": "/秒",

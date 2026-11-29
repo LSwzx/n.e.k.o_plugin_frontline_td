@@ -1,7 +1,21 @@
 // Movement behaviour tests (B5): goal arrival, separation, crowding,
 // passability property, command rejections, goal release, determinism.
 import { describe, expect, it } from 'vitest';
-import type { EntityHandle } from '../../../core/index';
+import { contentId, evaluateStat, toFactionId, type EntityHandle } from '../../../core/index';
+import type { ResolvedSurface } from '../../../content/load';
+import {
+  Faction,
+  InWorld,
+  createSimulation,
+  restoreSimulation,
+  type SimConfig,
+  type SimModule,
+} from '../../../kernel/index';
+import { makeGrid } from '../../../testing/index';
+import { createPathingModule } from '../../pathing/sim/index';
+import { createTerrainApi } from '../../terrain/sim/index';
+import { MoveSpeed as ProtocolMoveSpeed } from '../protocol';
+import { MoveSpeed, createMovementModule, effectiveMoveSpeed, moverComponents } from './index';
 import { F1, makeWorld, move, rejections, run } from './test-world';
 import type { SpawnUnit } from './test-world';
 
@@ -390,5 +404,148 @@ describe('movement', () => {
     run(world, 20);
     const steadyPerTick = (world.pos(0).x - steadyStart) / 20;
     expect(steadyPerTick).toBeLessThan(0.09);
+  });
+
+  it('MoveSpeed uses integer milli-cells/s [0, 20_000], effectiveMoveSpeed scales cleanly, and sim re-export matches protocol', () => {
+    expect(MoveSpeed).toBe(ProtocolMoveSpeed);
+    expect(MoveSpeed.curve.kind).toBe('tanh');
+    expect(MoveSpeed.min).toBe(0);
+    expect(MoveSpeed.max).toBe(20_000);
+    expect(MoveSpeed.quantize).toBe('floor');
+    expect(MoveSpeed.displayUnit).toBe('milli');
+
+    expect(evaluateStat(MoveSpeed, 2500, 1000, 0, [])).toBe(3500);
+    expect(evaluateStat(MoveSpeed, 2500, 50_000, 0, [])).toBe(20_000);
+
+    const grid = makeGrid(['................']);
+    const surfaces: ResolvedSurface[] = [
+      { id: contentId('a:g'), index: 0, costs: [10], speedBp: 10000, color: '#000000' },
+    ];
+    const terrain = createTerrainApi(grid, surfaces);
+    const pathing = createPathingModule(terrain, 1);
+    const movement = createMovementModule(terrain, pathing.api);
+    let h0!: EntityHandle;
+    let h1!: EntityHandle;
+    let effBoosted = 0;
+    let effCapped = 0;
+    const probeMod: SimModule = {
+      id: 'frontline_td:test.speed_probe',
+      install(builder) {
+        builder.onStart((ctx) => {
+          h0 = ctx.spawn([
+            [Faction, { id: 1 }],
+            [InWorld],
+            ...moverComponents(1.5, 0.5, 0.125, 0.35, 0),
+          ]);
+          h1 = ctx.spawn([
+            [Faction, { id: 2 }],
+            [InWorld],
+            ...moverComponents(3.5, 0.5, 0.125, 0.35, 0),
+          ]);
+        });
+        builder.system({
+          id: 'frontline_td:test.speed_probe.sys',
+          phase: 'movement',
+          run(ctx) {
+            const id0 = ctx.resolve(h0);
+            const id1 = ctx.resolve(h1);
+            if (id0 !== null) {
+              effBoosted = effectiveMoveSpeed(ctx, id0, 0.125);
+            }
+            if (id1 !== null) {
+              effCapped = effectiveMoveSpeed(ctx, id1, 0.125);
+            }
+          },
+        });
+      },
+    };
+    const config: SimConfig = {
+      seed: 1,
+      factions: [
+        {
+          id: F1,
+          modifiers: [
+            {
+              stat: MoveSpeed.id,
+              op: 'add',
+              value: 1000,
+              source: 'frontline_td:test.add_1',
+            },
+          ],
+        },
+        {
+          id: toFactionId(2),
+          modifiers: [
+            {
+              stat: MoveSpeed.id,
+              op: 'add',
+              value: 100_000,
+              source: 'frontline_td:test.add_cap',
+            },
+          ],
+        },
+      ],
+      relations: [],
+      grid: { width: grid.width, height: grid.height },
+      rngStreams: [],
+      controllers: [],
+    };
+    const sim = createSimulation(config, [pathing.module, movement, probeMod]);
+    sim.step();
+    expect(effBoosted).toBeCloseTo(0.175, 9); // 2.5 + 1.0 = 3.5 cells/s = 0.175 cells/tick
+    expect(effCapped).toBe(1); // 20_000 milli-cells/s = 1.0 cell/tick ceiling
+  });
+
+  it('reinstalling the same MovementModule into restoreSimulation isolates writer tokens and routes', () => {
+    const rows = Array.from({ length: 6 }, () => '.'.repeat(16));
+    const grid = makeGrid(rows);
+    const surfaces: ResolvedSurface[] = [
+      { id: contentId('a:g'), index: 0, costs: [10], speedBp: 10000, color: '#000000' },
+    ];
+    const terrain = createTerrainApi(grid, surfaces);
+    const pathing = createPathingModule(terrain, 1);
+    terrain.onBlockedChange((cells) => {
+      pathing.api.invalidateCells(cells);
+    });
+    const movement = createMovementModule(terrain, pathing.api);
+    const handles: EntityHandle[] = [];
+    const spawner: SimModule = {
+      id: 'frontline_td:test.reuse_spawn',
+      install(builder) {
+        builder.onStart((ctx) => {
+          handles.push(
+            ctx.spawn([
+              [Faction, { id: 1 }],
+              [InWorld],
+              ...moverComponents(1.5, 2.5, 0.125, 0.35, 0),
+            ]),
+          );
+        });
+      },
+    };
+    const config: SimConfig = {
+      seed: 11,
+      factions: [{ id: F1 }],
+      relations: [],
+      grid: { width: grid.width, height: grid.height },
+      rngStreams: [],
+      controllers: [],
+    };
+    const modules: SimModule[] = [pathing.module, movement, spawner];
+    const simA = createSimulation(config, modules);
+    simA.submit(move(handles, 13, 2, 1));
+    for (let t = 0; t < 15; t++) {
+      simA.step();
+    }
+    const saved = simA.serialize();
+
+    // Reuse the EXACT same `modules` array (same MovementModule instance).
+    const simB = restoreSimulation(config, modules, saved);
+    terrain.setBlocked([{ x: 8, y: 2 }], true);
+    for (let t = 0; t < 200; t++) {
+      simA.step();
+      simB.step();
+    }
+    expect(simB.hash()).toBe(simA.hash());
   });
 });

@@ -3,9 +3,15 @@
 // moved verbatim from client/inspect-subject.ts and the shell inspector.
 import { useTranslation } from 'react-i18next';
 import { localName, type ResolvedStructure } from '../../../content/index';
-import { readChannel, type Inspection } from '../../../core/index';
+import {
+  MILLI,
+  floorDiv,
+  readChannel,
+  snapshotFactionStat,
+  type Inspection,
+} from '../../../core/index';
 import type { CombatInspection } from '../../combat/protocol';
-import { COMBAT_INSPECTOR_ID } from '../../combat/protocol';
+import { COMBAT_INSPECTOR_ID, MaxHealth } from '../../combat/protocol';
 import { CombatSection } from '../../combat/ui/index';
 import type { LogisticsInspection } from '../../logistics/protocol';
 import { LOGISTICS_INSPECTOR_ID } from '../../logistics/protocol';
@@ -16,6 +22,7 @@ import { ProductionSection } from '../../production/ui/index';
 import { cx, MeterBar } from '../../../ui/kit/index';
 import {
   defineInspectorSubject,
+  hpValueText,
   indexOfHandle,
   InspectorActions,
   inspectorStyles,
@@ -25,6 +32,7 @@ import {
 } from '../../../ui/inspector/index';
 import {
   CONSTRUCTION_INSPECTOR_ID,
+  ROAD_SEGMENT_TAGS,
   RoadWorksChannel,
   SalvageChannel,
   StructuresChannel,
@@ -45,6 +53,7 @@ export interface OwnStructureView {
   stateName: ConstructionStateName;
   progressBp: number;
   hpBp: number;
+  maxHp: number;
   structure: ResolvedStructure | null;
   construction: ConstructionInspection | null;
   combat: CombatInspection | null;
@@ -64,6 +73,7 @@ export interface HostileStructureView {
   stateName: ConstructionStateName;
   progressBp: number;
   hpBp: number;
+  maxHp: number;
   structure: ResolvedStructure | null;
 }
 
@@ -84,9 +94,11 @@ export interface RoadSegmentView {
   y: number;
   progressBp: number;
   hpBp: number;
+  maxHp: number;
   construction: ConstructionInspection | null;
   logistics: LogisticsInspection | null;
   combat: CombatInspection | null;
+  modifiers: Inspection['modifiers'];
   hasInspection: boolean;
 }
 
@@ -128,7 +140,9 @@ function OwnStructureSubjectView({
           )}
           {c.waiting !== undefined && c.waiting !== null && c.waiting !== '' && (
             <div className={styles['warnText']}>
-              {t(`reason.${c.waiting}`, { defaultValue: c.waiting })}
+              {c.waiting === 'locked'
+                ? t('inspector.waiting_locked')
+                : t(`reason.${c.waiting}`, { defaultValue: c.waiting })}
             </div>
           )}
           {c.slots?.map((slot, i) => {
@@ -158,11 +172,11 @@ function OwnStructureSubjectView({
       {view.combat !== null ? (
         <CombatSection combat={view.combat} />
       ) : (
-        view.structure?.hp !== undefined && (
+        view.maxHp > 0 && (
           <MeterBar
             bp={view.hpBp}
             label={t('inspector.hp_label')}
-            valueText={`${Math.ceil((view.hpBp * view.structure.hp) / 10000)}/${view.structure.hp}`}
+            valueText={hpValueText(view.hpBp, view.maxHp)}
           />
         )
       )}
@@ -195,6 +209,22 @@ const ownStructure = defineInspectorSubject({
     const stateName = structureStateName(structures.state[i] ?? 0);
     const progressBp = structures.progressBp[i] ?? 0;
     const hpBp = structures.hpBp[i] ?? 0;
+    const maxHp =
+      structure?.hp !== undefined
+        ? Math.max(
+            1,
+            floorDiv(
+              snapshotFactionStat(
+                snapshot,
+                faction,
+                MaxHealth,
+                structure.hp * MILLI,
+                structure.tags,
+              ),
+              MILLI,
+            ),
+          )
+        : 0;
 
     const matched = inspection;
     return {
@@ -207,6 +237,7 @@ const ownStructure = defineInspectorSubject({
       stateName,
       progressBp,
       hpBp,
+      maxHp,
       structure,
       construction:
         (matched?.sections[CONSTRUCTION_INSPECTOR_ID] as ConstructionInspection | undefined) ??
@@ -251,6 +282,22 @@ const hostileStructure = defineInspectorSubject({
     const stateName = structureStateName(structures.state[i] ?? 0);
     const progressBp = structures.progressBp[i] ?? 0;
     const hpBp = structures.hpBp[i] ?? 0;
+    const maxHp =
+      structure?.hp !== undefined
+        ? Math.max(
+            1,
+            floorDiv(
+              snapshotFactionStat(
+                snapshot,
+                faction,
+                MaxHealth,
+                structure.hp * MILLI,
+                structure.tags,
+              ),
+              MILLI,
+            ),
+          )
+        : 0;
 
     return {
       kind: 'hostile_structure',
@@ -262,6 +309,7 @@ const hostileStructure = defineInspectorSubject({
       stateName,
       progressBp,
       hpBp,
+      maxHp,
       structure,
     };
   },
@@ -271,7 +319,7 @@ const hostileStructure = defineInspectorSubject({
   },
   View({ view }) {
     const { t } = useTranslation();
-    const maxHp = view.structure?.hp ?? 0;
+    const maxHp = view.maxHp;
     return (
       <>
         <div className={styles['metaRow']}>
@@ -348,7 +396,7 @@ const roadSegment = defineInspectorSubject({
   kind: 'road_segment',
   inspects: true,
   hostile: false,
-  resolve({ snapshot, subject, inspection }): RoadSegmentView | null {
+  resolve({ db, snapshot, subject, inspection }): RoadSegmentView | null {
     const roadWorks = readChannel(snapshot, RoadWorksChannel) ?? undefined;
     if (roadWorks === undefined) {
       return null;
@@ -358,6 +406,18 @@ const roadSegment = defineInspectorSubject({
     if (i === -1) {
       return null;
     }
+    const faction = snapshot?.observer ?? 0;
+    const baseHp = db.logistics.roadLevels.find((l) => l.segmentHp !== undefined)?.segmentHp ?? 0;
+    const maxHp =
+      baseHp > 0
+        ? Math.max(
+            1,
+            floorDiv(
+              snapshotFactionStat(snapshot, faction, MaxHealth, baseHp * MILLI, ROAD_SEGMENT_TAGS),
+              MILLI,
+            ),
+          )
+        : 0;
     const matched = inspection;
     return {
       kind: 'road_segment',
@@ -366,12 +426,14 @@ const roadSegment = defineInspectorSubject({
       y: segs.y[i] ?? 0,
       progressBp: segs.progressBp[i] ?? 0,
       hpBp: segs.hpBp[i] ?? 0,
+      maxHp,
       construction:
         (matched?.sections[CONSTRUCTION_INSPECTOR_ID] as ConstructionInspection | undefined) ??
         null,
       logistics:
         (matched?.sections[LOGISTICS_INSPECTOR_ID] as LogisticsInspection | undefined) ?? null,
       combat: (matched?.sections[COMBAT_INSPECTOR_ID] as CombatInspection | undefined) ?? null,
+      modifiers: matched?.modifiers ?? [],
       hasInspection: matched !== null,
     };
   },
@@ -395,8 +457,19 @@ const roadSegment = defineInspectorSubject({
           label={t('inspector.progress_label')}
           valueText={`${Math.round(view.progressBp / 100)}%`}
         />
-        <CombatSection combat={view.combat} />
+        {view.combat !== null ? (
+          <CombatSection combat={view.combat} />
+        ) : (
+          view.maxHp > 0 && (
+            <MeterBar
+              bp={view.hpBp}
+              label={t('inspector.hp_label')}
+              valueText={hpValueText(view.hpBp, view.maxHp)}
+            />
+          )
+        )}
         <LogisticsSection logistics={view.logistics} />
+        <ModifiersSection modifiers={view.modifiers} />
         <InspectorActions
           actions={actions}
           showActivate={false}

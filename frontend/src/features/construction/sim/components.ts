@@ -2,17 +2,19 @@
 // build/demolish progress, reserved blueprints and salvage drops.
 import { defineComponent } from '../../../kernel/index';
 
-// A placed structure (site or building); x,y is the footprint top-left.
+// A placed structure (site or building); x,y is the footprint top-left,
+// and paidCostBp locks demolition salvage to the BuildCost bp paid at spawn.
 export const Structure = defineComponent('frontline_td:structure', {
   kind: 'u16',
   x: 'u16',
   y: 'u16',
+  paidCostBp: 'u32',
 });
 
 export const MODE_BUILD = 0;
 export const MODE_DEMOLISH = 1;
 
-// Build/demolish progress in ticks.
+// Build/demolish progress in milli-work (1000 per baseline tick).
 export const Construction = defineComponent('frontline_td:construction_progress', {
   progress: 'u32',
   total: 'u32',

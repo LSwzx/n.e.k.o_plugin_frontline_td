@@ -98,7 +98,14 @@ export function pickDemolishableAt(
   if (candidate === null) {
     return null;
   }
-  const result = classifyCancelSelection(db, structures, roadWorks, observer, [candidate]);
+  const result = classifyCancelSelection(
+    db,
+    structures,
+    roadWorks,
+    observer,
+    [candidate],
+    snapshot,
+  );
   if (result.cancellable.length === 0) {
     return null;
   }
@@ -128,7 +135,14 @@ export function pickDemolishableByRay(
         continue;
       }
       const handle = structures.handles[i] ?? 0;
-      const result = classifyCancelSelection(db, structures, roadWorks, observer, [handle]);
+      const result = classifyCancelSelection(
+        db,
+        structures,
+        roadWorks,
+        observer,
+        [handle],
+        snapshot,
+      );
       if (result.cancellable.length === 0) {
         continue;
       }

@@ -6,13 +6,13 @@
 // ties stall). Completion emits CaptureCompleted; construction turns
 // the ruin into a rebuild site — Faction is never rewritten here.
 import type { ContentDb } from '../../../content/index';
-import { floorDiv, lnMilli, MILLI } from '../../../core/index';
+import { floorDiv, lnMilli, MILLI, toFactionId } from '../../../core/index';
 import type { EntityId } from '../../../core/index';
 import type { SimModule, SpawnInit, VisibilityQuery } from '../../../kernel/index';
 import { Faction, InWorld } from '../../../kernel/index';
 import type { ResolvedStructure } from '../../../content/index';
 import { Mover, Position } from '../../movement/sim/index';
-import { CaptureCompleted, CapturePointsChannel } from '../protocol';
+import { CaptureCompleted, CapturePointsChannel, CaptureSpeed } from '../protocol';
 import type { CapturePoints } from '../protocol';
 import { Capture } from './components';
 
@@ -40,6 +40,7 @@ export function createCaptureModule(db: ContentDb, options: CaptureOptions = {})
     id: 'frontline_td:capture',
     install(builder) {
       const capW = builder.claimWriter(Capture);
+      builder.bindStat(CaptureSpeed, (ctx, id) => ctx.has(Capture, id));
 
       builder.system({
         id: 'frontline_td:capture.progress',
@@ -89,7 +90,12 @@ export function createCaptureModule(db: ContentDb, options: CaptureOptions = {})
               let ra = 0;
               let rb = 0;
               for (const [f, n] of counts) {
-                const r = lnMilli(n * MILLI + E_MILLI);
+                const r = ctx.factionStat(
+                  toFactionId(f),
+                  CaptureSpeed,
+                  lnMilli(n * MILLI + E_MILLI),
+                  kind.tags,
+                );
                 if (r > ra || (r === ra && (fa === 0 || f < fa))) {
                   rb = ra;
                   ra = r;

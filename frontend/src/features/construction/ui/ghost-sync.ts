@@ -9,7 +9,7 @@ import {
 } from '../../../client/interaction-store';
 import type { SimClient } from '../../../client/sim-client';
 import type { ContentDb, ResolvedMap } from '../../../content/index';
-import type { Snapshot } from '../../../core/index';
+import { isContentUnlocked, type Snapshot } from '../../../core/index';
 import {
   centeredFootprint,
   checkFootprint,
@@ -46,6 +46,9 @@ export function computeGhostState(
     return null;
   }
   const { x: tx, y: ty } = centeredFootprint(ground.x, ground.y, kind.footprint);
+  if (!isContentUnlocked(snapshot, kind.requiresUnlock)) {
+    return { x: tx, y: ty, code: 'locked' };
+  }
   const view = makePlacementView(
     db,
     map,

@@ -1,16 +1,16 @@
-// Stat & modifier pipeline (ADR 0013): a stat is a named content-id; a
-// modifier is a component ({value: i32}) registered under a stat. Membership
-// means the modifier is active, so claimWriter/addComponent/removeComponent/
-// serialization/despawn cleanup all come from the component machinery.
-import { parseContentId } from '../core/index';
+// Stat & modifier pipeline (ADR 0013 / 0067): StatDef lives in core so UI and
+// sim share one registry; entity-level modifiers are components ({value: i32})
+// registered under a stat, while faction-level modifiers live in kernel domains.
+import type { ModifierOp, StatDef } from '../core/index';
+import { allStatDefs, defineStat, evaluateStat, getStatDef } from '../core/index';
 import { defineComponent } from './components';
 import type { ComponentRef } from './components';
 
-export type ModifierOp = 'add' | 'mul_bp';
+export { allStatDefs, defineStat, evaluateStat, getStatDef };
+export type { ModifierOp };
 
-export interface StatRef {
-  readonly id: string;
-}
+// Kernel alias for a registered stat definition (ADR 0067).
+export type StatRef = StatDef;
 
 // A ModifierRef IS a ComponentRef with fields {value: 'i32'}; the stat/op
 // metadata rides on the same object so COMPONENT_REGISTRY stays the single
@@ -26,26 +26,16 @@ export interface ModifierSource {
   source: string;
   op: ModifierOp;
   value: number;
+  scope?: 'entity' | 'faction';
 }
 
-const STAT_REGISTRY = new Map<string, StatRef>();
 // Per stat, sources sorted by source id for deterministic iteration.
 const MODIFIERS_BY_STAT = new Map<string, ModifierRef[]>();
+const MODIFIERS_BY_STAT_INDEX: (ModifierRef[] | undefined)[] = [];
 const MODIFIER_REGISTRY = new Map<string, ModifierRef>();
+const EMPTY_SOURCES: readonly ModifierRef[] = [];
 
-export function defineStat(id: string): StatRef {
-  if (parseContentId(id) === null) {
-    throw new Error(`invalid stat id '${id}'`);
-  }
-  const existing = STAT_REGISTRY.get(id);
-  if (existing !== undefined) {
-    return existing;
-  }
-  const stat: StatRef = { id };
-  STAT_REGISTRY.set(id, stat);
-  return stat;
-}
-
+// Registers an entity-level modifier component ({ value: 'i32' }) under a stat and op.
 export function defineModifier(id: string, stat: StatRef, op: ModifierOp): ModifierRef {
   const existing = MODIFIER_REGISTRY.get(id);
   if (existing !== undefined) {
@@ -65,12 +55,13 @@ export function defineModifier(id: string, stat: StatRef, op: ModifierOp): Modif
     sources.splice(insertAt, 0, modifier);
   }
   MODIFIERS_BY_STAT.set(stat.id, sources);
+  MODIFIERS_BY_STAT_INDEX[stat.index] = sources;
   return modifier;
 }
 
 // The stat's modifier refs in ascending source-id order (deterministic).
 export function statSources(stat: StatRef): readonly ModifierRef[] {
-  return MODIFIERS_BY_STAT.get(stat.id) ?? [];
+  return MODIFIERS_BY_STAT_INDEX[stat.index] ?? EMPTY_SOURCES;
 }
 
 // All modifiers, sorted by (stat id, source id) — the modifiersOf order.
@@ -82,10 +73,7 @@ export function allModifierSources(): readonly ModifierRef[] {
   return out;
 }
 
-// combine(base, adds, mulBp): the shared stacking rule. mul_bp values sum
-// into one basis-point multiplier clamped at -100%. Stats are fractional
-// (geometry); callers needing integer quantities floor themselves.
-export function combineStat(base: number, add: number, mulBp: number): number {
-  const bp = Math.max(0, 10000 + mulBp);
-  return ((base + add) * bp) / 10000;
+// Kernel-internal type guard checking whether a ComponentRef is a registered ModifierRef.
+export function isModifierRef(ref: ComponentRef): ref is ModifierRef {
+  return MODIFIER_REGISTRY.get(ref.id) === ref;
 }

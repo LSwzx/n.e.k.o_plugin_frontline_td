@@ -5,7 +5,7 @@
 import type { EntityId } from '../../../core/index';
 import type { SystemContext } from '../../../kernel/index';
 import { FormationGuideIntent } from '../../movement/protocol';
-import { MoveSpeed, Mover, Position } from '../../movement/sim/index';
+import { effectiveMoveSpeed, Mover, Position } from '../../movement/sim/index';
 import {
   CLEARANCE_HEAVY,
   CLEARANCE_STANDARD,
@@ -179,7 +179,7 @@ export function collectMemberInfos(
       x: pos.x[id] ?? 0,
       y: pos.y[id] ?? 0,
       radius,
-      speed: ctx.stat(MoveSpeed, id, baseSpeed),
+      speed: effectiveMoveSpeed(ctx, id, baseSpeed),
       cls: mover.cls[id] ?? 0,
       tier: clearanceTierForRadius(radius),
       range: deps.combat.weaponRange(ctx, id),

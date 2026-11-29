@@ -5,6 +5,8 @@ import type { ComponentType } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import {
+  FactionModifiersChannel,
+  floorDiv,
   packHandle,
   toFactionId,
   toTick,
@@ -12,13 +14,14 @@ import {
   type Snapshot,
 } from '../../../core/index';
 import { loadContent } from '../../../content/index';
-import { COMBAT_INSPECTOR_ID } from '../../combat/protocol';
+import { COMBAT_INSPECTOR_ID, DamageTaken, FireRate, MaxHealth } from '../../combat/protocol';
 import {
   STATE_OPERATIONAL,
   StructuresChannel,
   type ConstructionStructures,
 } from '../../construction/protocol';
 import { LOGISTICS_INSPECTOR_ID } from '../../logistics/protocol';
+import { ModifiersSection } from '../../../ui/inspector/index';
 import { DenseUnitsChannel, type DenseUnits } from '../protocol';
 import type { HostileUnitView, MultiOwnView, OwnUnitView } from './inspector';
 
@@ -92,6 +95,7 @@ describe('units inspector subjects', () => {
       state: Uint8Array.from([STATE_OPERATIONAL, STATE_OPERATIONAL, STATE_OPERATIONAL]),
       progressBp: Uint16Array.from([10000, 10000, 10000]),
       hpBp: Uint16Array.from([10000, 10000, 10000]),
+      paidCostBp: Uint32Array.from([10000, 10000, 10000]),
     };
     const view = def('multi_own').resolve({
       db,
@@ -130,7 +134,7 @@ describe('units inspector subjects', () => {
     const snap = makeSnapshot({ [DenseUnitsChannel.id]: units });
     const ownInspection: Inspection = {
       handle: packHandle(1, 0),
-      modifiers: [{ stat: 'speed', source: 'energy_low', op: 'mul_bp', value: 5000 }],
+      modifiers: [{ stat: 'speed', source: 'energy_low', op: 'mult_bp', value: -7500 }],
       sections: {
         [COMBAT_INSPECTOR_ID]: { hp: 75000, max: 100000, readyIn: 0 },
         [LOGISTICS_INSPECTOR_ID]: {
@@ -161,7 +165,7 @@ describe('units inspector subjects', () => {
       energyBp: 5000,
       hasInspection: true,
       combat: { hp: 75000, max: 100000, readyIn: 0 },
-      modifiers: [{ stat: 'speed', source: 'energy_low', op: 'mul_bp', value: 5000 }],
+      modifiers: [{ stat: 'speed', source: 'energy_low', op: 'mult_bp', value: -7500 }],
     });
 
     const noInspectionView = def('own_unit').resolve({
@@ -186,7 +190,7 @@ describe('units inspector subjects', () => {
     // never exposes it.
     const hostileInspection: Inspection = {
       handle: packHandle(2, 0),
-      modifiers: [{ stat: 'speed', source: 'secret', op: 'mul_bp', value: 1 }],
+      modifiers: [{ stat: 'speed', source: 'secret', op: 'mult_bp', value: 1 }],
       sections: { [COMBAT_INSPECTOR_ID]: { hp: 90, max: 100 } },
     };
     const hostileView = def('hostile_unit').resolve({
@@ -205,11 +209,93 @@ describe('units inspector subjects', () => {
       faction: ENEMY,
       moving: false,
       hpBp: 9000,
+      maxHp: RAIDER.hp,
       energyBp: null,
       unit: RAIDER,
     });
     expect('combat' in hostileView).toBe(false);
     expect('modifiers' in hostileView).toBe(false);
+  });
+
+  it('scales fallback and hostile unit maxHp via MaxHealth when combat inspection is absent', () => {
+    const units: DenseUnits = {
+      handles: Float64Array.from([1, 2]),
+      x: Float32Array.from([5, 6]),
+      y: Float32Array.from([5, 6]),
+      kind: Uint16Array.from([ROBOT.index, RAIDER.index]),
+      faction: Uint16Array.from([OBSERVER, ENEMY]),
+      moving: Uint8Array.from([0, 0]),
+      hpBp: Uint16Array.from([5000, 5000]),
+      energyBp: Uint16Array.from([0xffff, 0xffff]),
+    };
+    const snap = makeSnapshot({
+      [DenseUnitsChannel.id]: units,
+      [FactionModifiersChannel.id]: {
+        epoch: 1,
+        byFaction: {
+          [OBSERVER]: [
+            {
+              domain: 'test',
+              stat: MaxHealth.id,
+              op: 'rate_bp',
+              value: 5000,
+              source: 'test.robot_hp',
+              tags: [ROBOT.id],
+              visibility: 'faction',
+            },
+          ],
+          [ENEMY]: [
+            {
+              domain: 'test',
+              stat: MaxHealth.id,
+              op: 'rate_bp',
+              value: 10000,
+              source: 'test.raider_hp',
+              tags: [RAIDER.id],
+              visibility: 'all',
+            },
+          ],
+        },
+      },
+    });
+    const ownView = def('own_unit').resolve({
+      db,
+      map,
+      snapshot: snap,
+      isHostile,
+      subject: { kind: 'own_unit', handle: 1 },
+      selected: new Set([1]),
+      inspection: null,
+    }) as OwnUnitView;
+    const expectedOwnMax = Math.max(1, floorDiv(ROBOT.hp * 15000, 10000));
+    expect(ownView.maxHp).toBe(expectedOwnMax);
+
+    const OwnUnitViewComponent = def('own_unit').View as ComponentType<{
+      readonly view: OwnUnitView;
+      readonly ctx: unknown;
+    }>;
+    const dummyCtx = {
+      db,
+      actions: {
+        canActivate: false,
+        canDemolish: false,
+        activate: () => undefined,
+        demolish: () => undefined,
+      },
+    };
+    const ownHtml = renderToStaticMarkup(<OwnUnitViewComponent view={ownView} ctx={dummyCtx} />);
+    expect(ownHtml).toContain(`${Math.ceil(expectedOwnMax / 2)}/${expectedOwnMax}`);
+
+    const hostileView = def('hostile_unit').resolve({
+      db,
+      map,
+      snapshot: snap,
+      isHostile,
+      subject: { kind: 'hostile_unit', handle: 2 },
+      selected: new Set(),
+      inspection: null,
+    }) as HostileUnitView;
+    expect(hostileView.maxHp).toBe(RAIDER.hp * 2);
   });
 
   it('suppresses the dense energy fallback bar once logistics exposes the energy cargo slot', () => {
@@ -224,6 +310,7 @@ describe('units inspector subjects', () => {
       faction: OBSERVER,
       moving: false,
       hpBp: 10000,
+      maxHp: ROBOT.hp,
       energyBp: 9900,
       unit: ROBOT,
       combat: { hp: 50_000, max: 50_000, readyIn: 0 },
@@ -276,5 +363,118 @@ describe('units inspector subjects', () => {
     expect(logisticsHtml).toContain('59/60');
     expect(logisticsHtml).not.toContain('inspector.energy_label');
     expect(logisticsHtml).not.toContain('99%');
+  });
+
+  it('formats add, rate_bp, and mult_bp modifiers with beneficial vs detrimental tones, faction scope, and nonlinear curve summary', () => {
+    const OwnUnitViewComponent = def('own_unit').View as ComponentType<{
+      readonly view: OwnUnitView;
+      readonly ctx: unknown;
+    }>;
+    const dummyCtx = {
+      db,
+      actions: {
+        canActivate: false,
+        canDemolish: false,
+        activate: () => undefined,
+        demolish: () => undefined,
+      },
+    };
+    const unitView: OwnUnitView = {
+      kind: 'own_unit',
+      handle: 1,
+      contentId: ROBOT.id,
+      faction: OBSERVER,
+      moving: false,
+      hpBp: 10000,
+      maxHp: ROBOT.hp,
+      energyBp: null,
+      unit: ROBOT,
+      combat: { hp: 50_000, max: 50_000, readyIn: 0 },
+      logistics: null,
+      modifiers: [
+        {
+          stat: FireRate.id,
+          source: 'frontline_td:tech.rapid_fire',
+          op: 'rate_bp',
+          value: 5000,
+          scope: 'faction',
+        },
+        {
+          stat: FireRate.id,
+          source: 'frontline_td:logistics.power_out',
+          op: 'mult_bp',
+          value: -10000,
+          scope: 'entity',
+        },
+        {
+          stat: DamageTaken.id,
+          source: 'frontline_td:tech.reactive_armor',
+          op: 'rate_bp',
+          value: -10000,
+          scope: 'faction',
+        },
+        {
+          stat: 'frontline_td:combat.attack_damage',
+          source: 'frontline_td:tech.heavy_shells',
+          op: 'add',
+          value: 1500,
+          scope: 'faction',
+        },
+      ],
+      hasInspection: true,
+    };
+
+    const html = renderToStaticMarkup(<OwnUnitViewComponent view={unitView} ctx={dummyCtx} />);
+
+    // Stat group labels & faction scope indicator
+    expect(html).toContain('stat.combat.fire_rate');
+    expect(html).toContain('stat.combat.damage_taken');
+    expect(html).toContain('stat.combat.attack_damage');
+    expect(html).toContain('mod_scope.faction');
+
+    // Op formatting: rate_bp (+50%, -100%), mult_bp (×0%), add on milli stat (+1500 -> +1.5)
+    expect(html).toContain('+50%');
+    expect(html).toContain('×0%');
+    expect(html).toContain('-100%');
+    expect(html).toContain('+1.5');
+
+    // Nonlinear hyperbolic curve badge & effective multiplier on DamageTaken (-10000 bp -> ×50%)
+    expect(html).toContain('mod_curve.hyperbolic');
+    expect(html).toContain('×50%');
+
+    // Tone classes: tagOk for beneficial (+50% fire_rate, -100% damage_taken, +1.5 attack_damage),
+    // tagWarn for detrimental (×0% power_out)
+    expect(html).toMatch(/class="[^"]*tagOk[^"]*"[^>]*>[^<]*\+50%/);
+    expect(html).toMatch(/class="[^"]*tagWarn[^"]*"[^>]*>[^<]*×0%/);
+    expect(html).toMatch(/class="[^"]*tagOk[^"]*"[^>]*>[^<]*-100%/);
+    expect(html).toMatch(/class="[^"]*tagOk[^"]*"[^>]*>[^<]*×50%/);
+    expect(html).toMatch(/class="[^"]*tagOk[^"]*"[^>]*>[^<]*\+1\.5/);
+
+    // Positive damage_taken (lowerIsBetter=true) must be classified detrimental (tagWarn),
+    // dotless source ids strip pack prefix for mod.* i18n keys, and fractional rate_bp formats with 1 decimal.
+    const inverseBadHtml = renderToStaticMarkup(
+      <ModifiersSection
+        modifiers={[
+          {
+            stat: DamageTaken.id,
+            source: 'frontline_td:tech.fragile',
+            op: 'rate_bp',
+            value: 10000,
+            scope: 'faction',
+          },
+          {
+            stat: FireRate.id,
+            source: 'frontline_td:overclock',
+            op: 'rate_bp',
+            value: 1250,
+          },
+        ]}
+      />,
+    );
+    expect(inverseBadHtml).toContain('×200%');
+    expect(inverseBadHtml).toContain('mod.overclock +12.5%');
+    expect(inverseBadHtml).not.toContain('frontline_td:overclock');
+    expect(inverseBadHtml).toMatch(/class="[^"]*tagWarn[^"]*"[^>]*>[^<]*×200%/);
+    expect(inverseBadHtml).toMatch(/class="[^"]*tagOk[^"]*"[^>]*>[^<]*\+12\.5%/);
   });
 });

@@ -4,11 +4,21 @@
 import type { EntityHandle, EntityId, FactionId } from '../../../core/index';
 import { floorDiv } from '../../../core/index';
 import type { ReadonlyNumberArray, SimModule, SystemContext } from '../../../kernel/index';
-import { Faction, InWorld, OPERATIONAL_EXCLUDE } from '../../../kernel/index';
-import { ConsumeIntent } from '../../logistics/protocol';
+import { Faction, InWorld, OPERATIONAL_EXCLUDE, UnderConstruction } from '../../../kernel/index';
+import { CargoCapacity, ConsumeIntent, SLOT_EXPORT, SLOT_SITE } from '../../logistics/protocol';
 import { CARGO_SLOTS, CargoStore, sget } from '../../logistics/sim/index';
 import { Position } from '../../movement/sim/index';
-import { COMBAT_INSPECTOR_ID, CombatDied, CombatShot, DamageIntent } from '../protocol';
+import {
+  AttackDamage,
+  COMBAT_INSPECTOR_ID,
+  CombatDied,
+  CombatShot,
+  DamageIntent,
+  DamageTaken,
+  MaxHealth,
+  WeaponRange,
+  WeaponShotCost,
+} from '../protocol';
 import type { CombatInspection, DamagePayload } from '../protocol';
 import { FREE_COST_CARGO, FireRate, Health, Targetable, Weapon } from './components';
 
@@ -65,27 +75,73 @@ export interface CombatModule extends SimModule {
   inWeaponReach(ctx: SystemContext, id: EntityId): boolean;
 }
 
+// Resolve effective weapon range via WeaponRange stat when baseRange > 0.
+function effectiveWeaponRange(ctx: SystemContext, id: EntityId, baseRange: number): number {
+  return baseRange <= 0 ? 0 : ctx.stat(WeaponRange, id, baseRange);
+}
+
+interface BucketState {
+  buckets: Map<number, number[]>;
+  builtTick: number;
+  minBucketX: number;
+  maxBucketX: number;
+  minBucketY: number;
+  maxBucketY: number;
+  bucketCount: number;
+}
+
+// Create the combat simulation module (fire, resolve, despawn, inspector).
 export function createCombatModule(): CombatModule {
-  // Target bucket grid, reused every tick (lists are emptied in place).
-  const buckets = new Map<number, number[]>();
-  let builtTick = -1;
+  // Per-SystemContext target bucket grid so shared CombatModule instances
+  // never leak post-movement buckets across Simulation instances.
+  const bucketStates = new WeakMap<SystemContext, BucketState>();
+
+  function bucketState(ctx: SystemContext): BucketState {
+    let st = bucketStates.get(ctx);
+    if (st === undefined) {
+      st = {
+        buckets: new Map<number, number[]>(),
+        builtTick: -1,
+        minBucketX: 0,
+        maxBucketX: -1,
+        minBucketY: 0,
+        maxBucketY: -1,
+        bucketCount: 0,
+      };
+      bucketStates.set(ctx, st);
+    }
+    return st;
+  }
 
   function rebuildBuckets(ctx: SystemContext): void {
+    const st = bucketState(ctx);
     const pos = ctx.read(Position);
-    for (const list of buckets.values()) {
+    for (const list of st.buckets.values()) {
       list.length = 0;
     }
+    st.minBucketX = Infinity;
+    st.maxBucketX = -Infinity;
+    st.minBucketY = Infinity;
+    st.maxBucketY = -Infinity;
+    st.bucketCount = 0;
     const targets = ctx.query([Health, Targetable, Position, InWorld, Faction]);
     for (const id of targets) {
-      const key =
-        Math.floor((pos.y[id] ?? 0) / BUCKET) * 65536 + Math.floor((pos.x[id] ?? 0) / BUCKET);
-      const list = buckets.get(key);
+      const gx = Math.floor((pos.x[id] ?? 0) / BUCKET);
+      const gy = Math.floor((pos.y[id] ?? 0) / BUCKET);
+      if (gx < st.minBucketX) st.minBucketX = gx;
+      if (gx > st.maxBucketX) st.maxBucketX = gx;
+      if (gy < st.minBucketY) st.minBucketY = gy;
+      if (gy > st.maxBucketY) st.maxBucketY = gy;
+      st.bucketCount += 1;
+      const key = gy * 65536 + gx;
+      const list = st.buckets.get(key);
       if (list === undefined) {
-        buckets.set(key, [id]);
+        st.buckets.set(key, [id]);
       } else {
         list.push(id);
       }
     }
+    st.builtTick = ctx.tick;
   }
 
   function findNearestHostile(
@@ -97,17 +153,25 @@ export function createCombatModule(): CombatModule {
     excludeId: number,
     filter?: (id: EntityId) => boolean,
   ): EntityId | null {
+    const st = bucketState(ctx);
+    if (st.bucketCount === 0) {
+      return null;
+    }
     const pos = ctx.read(Position);
     const fac = ctx.read(Faction);
     const tar = ctx.read(Targetable);
     const bx = Math.floor(x / BUCKET);
     const by = Math.floor(y / BUCKET);
     const reach = Math.ceil(radius / BUCKET) + 1;
+    const gy0 = Math.max(st.minBucketY, by - reach);
+    const gy1 = Math.min(st.maxBucketY, by + reach);
+    const gx0 = Math.max(st.minBucketX, bx - reach);
+    const gx1 = Math.min(st.maxBucketX, bx + reach);
     let best: EntityId | null = null;
     let bestD = Infinity;
-    for (let gy = by - reach; gy <= by + reach; gy++) {
-      for (let gx = bx - reach; gx <= bx + reach; gx++) {
-        for (const t of buckets.get(gy * 65536 + gx) ?? []) {
+    for (let gy = gy0; gy <= gy1; gy++) {
+      for (let gx = gx0; gx <= gx1; gx++) {
+        for (const t of st.buckets.get(gy * 65536 + gx) ?? []) {
           const tid = t as EntityId;
           // Re-validate component membership before touching fields (ADR 0040):
           // entities may be modified or despawned between phase rebuilds.
@@ -143,19 +207,24 @@ export function createCombatModule(): CombatModule {
     id: 'frontline_td:combat',
 
     nearestHostile(ctx, faction, x, y, radius, filter) {
-      if (builtTick !== ctx.tick) {
+      if (bucketState(ctx).builtTick !== ctx.tick) {
         rebuildBuckets(ctx);
-        builtTick = ctx.tick;
       }
       return findNearestHostile(ctx, faction, x, y, radius, -1, filter);
     },
 
     weaponRange(ctx, id) {
-      return ctx.read(Weapon).range[id] ?? 0;
+      if (!ctx.has(Weapon, id)) {
+        return 0;
+      }
+      return effectiveWeaponRange(ctx, id, ctx.read(Weapon).range[id] ?? 0);
     },
 
     inWeaponReach(ctx, id) {
-      const range = ctx.read(Weapon).range[id] ?? 0;
+      if (!ctx.has(Weapon, id)) {
+        return false;
+      }
+      const range = effectiveWeaponRange(ctx, id, ctx.read(Weapon).range[id] ?? 0);
       if (range <= 0) {
         return false;
       }
@@ -178,6 +247,73 @@ export function createCombatModule(): CombatModule {
       // Targetable is spawn-only metadata (hit shape from content).
       builder.ownComponent(Targetable);
 
+      const isOperationalWeapon = (ctx: SystemContext, id: EntityId): boolean =>
+        ctx.has(Weapon, id) && !ctx.has(UnderConstruction, id);
+      builder.bindStat(FireRate, isOperationalWeapon);
+      builder.bindStat(AttackDamage, isOperationalWeapon);
+      builder.bindStat(WeaponRange, isOperationalWeapon);
+      builder.bindStat(
+        WeaponShotCost,
+        (ctx, id) => isOperationalWeapon(ctx, id) && (ctx.read(Weapon).costAmount[id] ?? 0) > 0,
+      );
+      builder.bindStat(MaxHealth, (ctx, id) => ctx.has(Health, id));
+      builder.bindStat(DamageTaken, (ctx, id) => ctx.has(Health, id));
+
+      let lastSyncedTarget = -1;
+      let lastStructuralRev = -1;
+
+      function syncMaxHealth(ctx: SystemContext): void {
+        const targetSync = ctx.modifierEpoch() + 1;
+        const structRev = ctx.structuralRevision();
+        const hasAnyEntityMod = ctx.entityModifierCount(MaxHealth) > 0;
+        if (
+          !hasAnyEntityMod &&
+          lastSyncedTarget === targetSync &&
+          lastStructuralRev === structRev
+        ) {
+          return;
+        }
+        const hR = ctx.read(Health);
+        const hW = ctx.write(healthW);
+        for (const id of ctx.query([Health])) {
+          const eid = id as EntityId;
+          const hasEntityMod = hasAnyEntityMod && ctx.hasEntityModifier(MaxHealth, eid);
+          if ((hR.syncedEpoch[id] ?? 0) === targetSync && !hasEntityMod) {
+            continue;
+          }
+          const rawBaseMax = hR.baseMax[id] ?? 0;
+          const oldMax = hR.max[id] ?? 0;
+          const baseMax = rawBaseMax > 0 ? rawBaseMax : oldMax;
+          if (baseMax <= 0) {
+            hW.syncedEpoch[id] = hasEntityMod ? 0 : targetSync;
+            continue;
+          }
+          if (rawBaseMax <= 0) {
+            hW.baseMax[id] = baseMax;
+          }
+          const newMax = Math.max(1, ctx.stat(MaxHealth, eid, baseMax));
+          if (newMax !== oldMax) {
+            const oldHp = hR.hp[id] ?? 0;
+            const newHp =
+              oldHp <= 0
+                ? oldHp
+                : oldMax > 0
+                  ? Math.max(
+                      1,
+                      Math.min(newMax, Number((BigInt(oldHp) * BigInt(newMax)) / BigInt(oldMax))),
+                    )
+                  : newMax;
+            hW.max[id] = newMax;
+            hW.hp[id] = newHp;
+          }
+          hW.syncedEpoch[id] = hasEntityMod ? 0 : targetSync;
+        }
+        lastSyncedTarget = targetSync;
+        lastStructuralRev = structRev;
+      }
+
+      builder.onAfterStructural(syncMaxHealth);
+
       // Acquire + fire: uniform bucket grid over hostile targetables,
       // rebuilt every tick. Keeps the current target while it stays
       // valid and in range; otherwise picks the nearest (ties by id).
@@ -186,9 +322,9 @@ export function createCombatModule(): CombatModule {
         phase: 'combat_intent',
         emits: [DamageIntent, ConsumeIntent, CombatShot],
         run(ctx) {
+          syncMaxHealth(ctx);
           // Unconditionally rebuild after movement so firing uses fresh positions.
           rebuildBuckets(ctx);
-          builtTick = ctx.tick;
           const pos = ctx.read(Position);
           const fac = ctx.read(Faction);
           const tar = ctx.read(Targetable);
@@ -205,7 +341,11 @@ export function createCombatModule(): CombatModule {
               continue;
             }
             const shooterFaction = (fac.id[id] ?? 0) as FactionId;
-            const range = wp.range[id] ?? 0;
+            const range = effectiveWeaponRange(ctx, id as EntityId, wp.range[id] ?? 0);
+            if (range <= 0) {
+              weapons.target[id] = 0;
+              continue;
+            }
             const inRange = (t: number): boolean =>
               shotDistance(pos, id, t, tar.radius[t] ?? 0) <= range;
             // Keep the current target while it stays valid.
@@ -236,7 +376,11 @@ export function createCombatModule(): CombatModule {
             }
             // Cost gating: one slot must hold the full shot cost.
             const costCargo = wp.costCargo[id] ?? 0;
-            const costAmount = wp.costAmount[id] ?? 0;
+            const baseCostAmount = wp.costAmount[id] ?? 0;
+            const costAmount =
+              costCargo !== FREE_COST_CARGO && baseCostAmount > 0
+                ? Math.max(0, ctx.stat(WeaponShotCost, id as EntityId, baseCostAmount))
+                : 0;
             if (costCargo !== FREE_COST_CARGO && costAmount > 0) {
               if (!ctx.has(CargoStore, id as EntityId)) {
                 continue;
@@ -245,9 +389,20 @@ export function createCombatModule(): CombatModule {
               for (let i = 0; i < CARGO_SLOTS; i++) {
                 if (
                   sget(store, 'cargo', i, id) === costCargo &&
-                  sget(store, 'amt', i, id) >= costAmount
+                  (sget(store, 'flags', i, id) & (SLOT_SITE | SLOT_EXPORT)) === 0
                 ) {
-                  affordable = true;
+                  const baseCap = sget(store, 'baseCap', i, id);
+                  const liveAmt =
+                    baseCap > 0
+                      ? Math.min(
+                          sget(store, 'amt', i, id),
+                          Math.max(1, ctx.stat(CargoCapacity, id as EntityId, baseCap)),
+                        )
+                      : sget(store, 'amt', i, id);
+                  if (liveAmt >= costAmount) {
+                    affordable = true;
+                    break;
+                  }
                 }
               }
               if (!affordable) {
@@ -259,7 +414,8 @@ export function createCombatModule(): CombatModule {
             if (self === null || to === null) {
               continue;
             }
-            ctx.emit(DamageIntent, { target: Number(to), amount: wp.damage[id] ?? 0 });
+            const shotDamage = ctx.stat(AttackDamage, id as EntityId, wp.damage[id] ?? 0);
+            ctx.emit(DamageIntent, { target: Number(to), amount: shotDamage });
             if (costCargo !== FREE_COST_CARGO && costAmount > 0) {
               ctx.emit(ConsumeIntent, {
                 handle: Number(self),
@@ -278,7 +434,7 @@ export function createCombatModule(): CombatModule {
             const baseCd = wp.cooldown[id] ?? 1;
             const effectiveCd =
               baseCd <= 0 ? 0 : Math.max(1, -floorDiv(-(baseCd * 10000), fireRateBp));
-            weapons.readyAt[id] = ctx.tick + effectiveCd;
+            weapons.readyAt[id] = Math.min(0xffffffff, ctx.tick + effectiveCd);
           }
         },
       });
@@ -312,7 +468,9 @@ export function createCombatModule(): CombatModule {
             if (before <= 0) {
               continue;
             }
-            const after = applyDamage(before, e.p.amount);
+            const baseAmount = e.p.amount;
+            const effectiveAmount = baseAmount <= 0 ? 0 : ctx.stat(DamageTaken, e.id, baseAmount);
+            const after = Math.max(0, applyDamage(before, effectiveAmount));
             hp.hp[e.id] = after;
             if (after <= 0 && !died.has(e.id)) {
               died.add(e.id);

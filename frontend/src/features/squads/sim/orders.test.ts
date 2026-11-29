@@ -6,8 +6,9 @@ import { distance, handleId, toFactionId } from '../../../core/index';
 import type { EntityHandle } from '../../../core/index';
 import { loadContent } from '../../../content/index';
 import { Faction, InWorld, restoreSimulation } from '../../../kernel/index';
-import type { SimModule } from '../../../kernel/index';
+import type { ModifierDomainWriter, SimModule } from '../../../kernel/index';
 import { Health } from '../../combat/sim/index';
+import { CargoCapacity } from '../../logistics/protocol';
 import { CargoStore } from '../../logistics/sim/index';
 import { MoveCommand, StopIntent } from '../../movement/protocol';
 import { CLEARANCE_HEAVY, clearanceAnchorCell } from '../../terrain/rules/index';
@@ -247,7 +248,7 @@ describe('squads AI', () => {
   it('guard keeps the engaged target inside the leash and returns after it leaves', () => {
     // High-HP hostile so it survives the chase long enough to observe it.
     const tough = (c: unknown, init: Record<string, number>) =>
-      c === Health ? { ...init, hp: 10_000_000, max: 10_000_000 } : init;
+      c === Health ? { ...init, hp: 10_000_000, max: 10_000_000, baseMax: 10_000_000 } : init;
     const w = world({
       entities: [...robots(2, 4, 4), { parts: robotInit(ROBOT, 7, 4, tough), faction: 2 }],
       factions: [1, 2],
@@ -613,7 +614,7 @@ describe('squads AI', () => {
 
     // Part 2: engaging a hostile clears FormationGuide and releases raider at full 3.5 speed.
     const tough = (c: unknown, init: Record<string, number>) =>
-      c === Health ? { ...init, hp: 10_000_000, max: 10_000_000 } : init;
+      c === Health ? { ...init, hp: 10_000_000, max: 10_000_000, baseMax: 10_000_000 } : init;
     const wCombat = world({
       rows: wideRows,
       entities: [
@@ -814,5 +815,59 @@ describe('squads AI', () => {
       restored.step();
     }
     expect(restored.hash()).toBe(w.sim.hash());
+  });
+
+  it('meanEnergyBp reads live CargoCapacity in Phase 2 orders without intra-tick capacity lag', () => {
+    let domainW!: ModifierDomainWriter;
+    let pendingRateBp: number | null = null;
+    const capDriver: SimModule = {
+      id: 'frontline_td:test.live_cap_driver',
+      install(builder) {
+        domainW = builder.claimModifierDomain('frontline_td:test.live_cap_domain');
+        builder.system({
+          id: 'frontline_td:test.live_cap_driver.sys',
+          phase: 'director',
+          run(ctx) {
+            if (pendingRateBp !== null) {
+              ctx.setModifierDomain(domainW, toFactionId(1), [
+                {
+                  stat: CargoCapacity.id,
+                  op: 'rate_bp',
+                  value: pendingRateBp,
+                  source: 'frontline_td:test.live_cap_mod',
+                },
+              ]);
+              pendingRateBp = null;
+            }
+          },
+        });
+      },
+    };
+    const w = world({
+      entities: [{ parts: robotInit(ROBOT, 4, 4), faction: 1 }],
+      extraModules: [capDriver],
+    });
+    createAll(w);
+    w.issue('frontline_td:squads.order', { squad: 1, kind: 'advance', x: 20, y: 4 });
+    // Step to tick 10 (just before stagger tick 11 = (11 + 1) % 10 !== 0; actually id=1 updates on tick 9, 19).
+    run(w, 9);
+    expect(squad(w)?.phase).toBe('moving');
+
+    // On tick 19 (stagger update for squad 1), director applies +30000 rate_bp (4x capacity: 60k -> 240k)
+    // BEFORE Phase 2 orders runs, dropping live fill from ~100% to ~25% (< 30% resupply threshold).
+    run(w, 10);
+    pendingRateBp = 30000;
+    run(w, 1);
+    const expanded = squad(w);
+    expect(expanded?.phase).toBe('resupplying');
+    expect(expanded?.meanEnergyBp ?? 10000).toBeLessThan(3000);
+
+    // Shrink capacity to 10% (60k -> 6k): stored amt (~60k) clamps to liveCap -> 10000 bp (never > 10000).
+    run(w, 9);
+    pendingRateBp = -9000;
+    run(w, 1);
+    const shrunk = squad(w);
+    expect(shrunk?.meanEnergyBp).toBe(10000);
+    expect(shrunk?.phase).toBe('moving');
   });
 });

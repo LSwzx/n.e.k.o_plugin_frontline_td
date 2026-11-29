@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { defineSnapshotChannel } from '../core/index';
-import { defineGridLayer } from '../kernel/index';
+import {
+  defineSnapshotChannel,
+  FactionModifiersChannel,
+  FactionUnlocksChannel,
+} from '../core/index';
+import { defineGridLayer, defineStat } from '../kernel/index';
 import type { SimModule } from '../kernel/index';
 import { createQueuedController, createSimulation } from '../kernel/index';
 import { Faction, InWorld } from '../kernel/index';
@@ -317,5 +321,61 @@ describe('createWorkerHandler', () => {
     expect(errors()).toHaveLength(1);
     expect(errors()[0]?.message).toContain('boom');
     expect(snapshots()).toHaveLength(before);
+  });
+
+  it('omits unchanged FactionModifiers/FactionUnlocks channels, resends on epoch bump, and resets on restart', () => {
+    const WhStat = defineStat('frontline_td:test.wh.stat');
+    const epochMod: SimModule = {
+      id: 'frontline_td:test.wh.epochs',
+      install(builder) {
+        const modDom = builder.claimModifierDomain('frontline_td:test.wh.mod');
+        const unlockDom = builder.claimUnlockDomain('frontline_td:test.wh.unlock');
+        builder.system({
+          id: 'frontline_td:test.wh.epochs.sys',
+          phase: 'orders',
+          run(ctx) {
+            if (ctx.tick === 2) {
+              ctx.setModifierDomain(modDom, F1, [
+                { stat: WhStat.id, op: 'add', value: 10, source: 'frontline_td:tech.a' },
+              ]);
+            }
+            if (ctx.tick === 3) {
+              ctx.setUnlockDomain(unlockDom, F1, ['frontline_td:unit.x']);
+            }
+          },
+        });
+      },
+    };
+    const { handler, advance, snapshots } = makeHandler([layerModule(), epochMod]);
+    handler.onMessage({ kind: 'start', setup: setup() });
+    advance(0);
+    advance(50); // tick 0 -> first snapshot includes both channels
+    expect(snapshots()[0]?.snapshot.channels[FactionModifiersChannel.id]).toBeDefined();
+    expect(snapshots()[0]?.snapshot.channels[FactionUnlocksChannel.id]).toBeDefined();
+
+    advance(50); // tick 1 -> epochs unchanged -> both omitted
+    expect(snapshots()[1]?.snapshot.channels[FactionModifiersChannel.id]).toBeUndefined();
+    expect(snapshots()[1]?.snapshot.channels[FactionUnlocksChannel.id]).toBeUndefined();
+
+    advance(50); // tick 2 -> modifierEpoch bumps -> modifier channel sent, unlock omitted
+    expect(snapshots()[2]?.snapshot.channels[FactionModifiersChannel.id]).toMatchObject({
+      epoch: 2,
+    });
+    expect(snapshots()[2]?.snapshot.channels[FactionUnlocksChannel.id]).toBeUndefined();
+
+    advance(50); // tick 3 -> unlockEpoch bumps -> unlock channel sent, modifier omitted
+    expect(snapshots()[3]?.snapshot.channels[FactionModifiersChannel.id]).toBeUndefined();
+    expect(snapshots()[3]?.snapshot.channels[FactionUnlocksChannel.id]).toEqual({
+      epoch: 2,
+      unlocks: ['frontline_td:unit.x'],
+    });
+
+    // Restart resets tracked epochs so first snapshot of new match includes both channels again.
+    handler.onMessage({ kind: 'restart', setup: setup() });
+    advance(0);
+    advance(50);
+    const restarted = snapshots()[4]?.snapshot;
+    expect(restarted?.channels[FactionModifiersChannel.id]).toMatchObject({ epoch: 1 });
+    expect(restarted?.channels[FactionUnlocksChannel.id]).toEqual({ epoch: 1, unlocks: [] });
   });
 });

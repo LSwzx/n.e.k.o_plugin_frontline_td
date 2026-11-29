@@ -37,6 +37,7 @@ function makeHeavyVanguardModule(
     weapon: { range: 2, damageMilli: 10000, cooldownTicks: 20, costCargo: -1, costMilli: 0 },
     visual: { shape: 'box', scale: 1 },
     vision: 6,
+    tags: crawler.tags,
   };
   return {
     id: 'frontline_td:eval.heavy_vanguard',
@@ -311,6 +312,7 @@ function s6EngageSurround(): ScenarioSpec {
         hp: 8000,
         vision: outpost.vision,
         visual: outpost.visual,
+        tags: outpost.tags,
       };
       const bastionCells: { x: number; y: number }[] = [];
       for (let dy = 0; dy < 3; dy++) {

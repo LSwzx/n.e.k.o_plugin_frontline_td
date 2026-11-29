@@ -4,6 +4,7 @@
 // UnderConstruction writer — operational systems exclude those entities.
 import type { ContentDb } from '../../../content/index';
 import type { EntityHandle, EntityId, FactionId } from '../../../core/index';
+import { MILLI } from '../../../core/index';
 import type { SimModule, SystemContext, VisibilityQuery } from '../../../kernel/index';
 import { Faction, UnderConstruction } from '../../../kernel/index';
 import { CaptureCompleted } from '../../capture/protocol';
@@ -11,7 +12,7 @@ import { CombatDied } from '../../combat/protocol';
 import { CARGO_SLOTS, CargoStore, sget } from '../../logistics/sim/index';
 import type { TerrainApi } from '../../terrain/sim/index';
 import type { FactionStart } from '../../units/sim/index';
-import { ConstructionCompleted } from '../protocol';
+import { BuildCost, BuildSpeed, ConstructionCompleted, SalvageRate } from '../protocol';
 import {
   Blueprint,
   Construction,
@@ -80,12 +81,22 @@ export function createConstructionModule(
         segmentParts: options.segmentParts ?? [],
         ruinParts: options.ruinParts ?? [],
       };
+      env.reservations.clear();
+      env.projects.clear();
+      env.nextProjectId = 1;
+      env.pendingDemolish.clear();
 
       // Tag/spawn-only components this module owns but never writes
       // fields of (ADR 0047).
       builder.ownComponent(Salvage);
       builder.ownComponent(Ruin);
       builder.ownComponent(RoadSegment);
+      builder.bindStat(BuildSpeed, (ctx, id) => ctx.has(Construction, id));
+      builder.bindStat(BuildCost, (ctx, id) => ctx.has(Blueprint, id));
+      builder.bindStat(
+        SalvageRate,
+        (ctx, id) => ctx.has(Structure, id) && !ctx.has(UnderConstruction, id),
+      );
 
       // Per-tick bookkeeping: commands run before systems in the command
       // phase, so this clear lands after the tick's commands and the set
@@ -120,7 +131,7 @@ export function createConstructionModule(
       });
 
       // Every tick: build progress capped by delivered materials;
-      // demolition progress flat.
+      // demolition and build work rate scale via BuildSpeed (1000/tick baseline).
       builder.system({
         id: 'frontline_td:construction.progress',
         phase: 'construction',
@@ -129,14 +140,15 @@ export function createConstructionModule(
           const cons = ctx.write(env.constructionW);
           const consR = ctx.read(Construction);
           for (const id of ctx.query([Construction, Structure])) {
-            const total = consR.total[id] ?? 1;
+            const total = consR.total[id] ?? MILLI;
             const handle = ctx.handleOf(id as EntityId);
             if (handle === null) {
               continue;
             }
+            const stepWork = ctx.stat(BuildSpeed, id as EntityId, MILLI);
             if ((consR.mode[id] ?? 0) === MODE_BUILD) {
               const allowed = deliveredAllowed(ctx, id, total);
-              const next = Math.min((consR.progress[id] ?? 0) + 1, allowed);
+              const next = Math.min((consR.progress[id] ?? 0) + stepWork, allowed);
               cons.progress[id] = next;
               if (next >= total) {
                 ctx.removeComponent(env.ucW, handle);
@@ -154,7 +166,7 @@ export function createConstructionModule(
                 });
               }
             } else {
-              const next = (consR.progress[id] ?? 0) + 1;
+              const next = (consR.progress[id] ?? 0) + stepWork;
               cons.progress[id] = next;
               if (next >= total) {
                 finishDemolition(env, db, ctx, id, handle);
@@ -182,15 +194,11 @@ export function createConstructionModule(
               continue;
             }
             const fac = ctx.read(Faction);
-            const blocker = buildBlocker(
-              env,
-              ctx,
-              (fac.id[id] ?? 0) as FactionId,
-              kind,
-              bp.x[id] ?? 0,
-              bp.y[id] ?? 0,
-              id,
-            );
+            const faction = (fac.id[id] ?? 0) as FactionId;
+            if (!ctx.isUnlocked(faction, kind.requiresUnlock)) {
+              continue;
+            }
+            const blocker = buildBlocker(env, ctx, faction, kind, bp.x[id] ?? 0, bp.y[id] ?? 0, id);
             if (blocker === null) {
               startSite(env, db, ctx, id, handle);
             }
@@ -286,7 +294,10 @@ export function createConstructionModule(
               st.x[id] ?? 0,
               st.y[id] ?? 0,
               'site',
-              kind.capture.rebuildTicks,
+              {
+                totalTicks: kind.capture.rebuildTicks,
+                freeSite: true,
+              },
             );
           }
         },

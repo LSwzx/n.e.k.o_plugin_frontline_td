@@ -14,14 +14,11 @@ import { createMovementModule, MoveCommand } from './index';
 const F1 = toFactionId(1);
 const F2 = toFactionId(2);
 const TICKS = 400;
-// This world installs terrain + pathing + movement + units only. The
-// golden was re-derived for Batch P5 fusion locomotion (ADR 0059: Stage 2b
-// wall-parallel smooth gradient, MoveTarget.stall contagious arrival,
-// realized velocity writeback & direction-preserving steering inertia,
-// C1 spatial aperture spine with [3.8, 8.0] terminal stream cross-fade).
-// Any further change to movement or those serialized inputs legitimately
-// changes the hash; update it in the same commit with the reason.
-const GOLDEN_HASH = 'aa7bb4778f10789e';
+// This world installs terrain + pathing + movement + units only. Re-derived
+// for ADR 0067 (SubjectTags baked onto units + serialized kernel tag/domain
+// state in serializeState). Any further change to movement or those serialized
+// inputs legitimately changes the hash; update it in the same commit with the reason.
+const GOLDEN_HASH = 'dda3b084d99a113c';
 
 function makeSim() {
   const db = loadContent();

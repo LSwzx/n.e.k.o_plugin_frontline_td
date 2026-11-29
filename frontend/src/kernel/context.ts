@@ -13,6 +13,7 @@ import type {
   EntityId,
   EventDef,
   FactionId,
+  FactionModifierInput,
   FactionRelation,
   IntentDef,
   RngState,
@@ -27,6 +28,18 @@ import type {
   ReadonlyNumberArray,
 } from './components';
 import { Faction } from './contracts';
+import {
+  clearModifierDomain as clearDomainModifiers,
+  evalEntityStat,
+  evalFactionStat,
+  hasEntityModifier as hasDomainEntityModifier,
+  internTags as internDomainTags,
+  isUnlocked as isDomainUnlocked,
+  modifiersOfEntity,
+  setModifierDomain as setDomainModifiers,
+  setUnlockDomain as setDomainUnlocks,
+  tagsOf as domainTagsOf,
+} from './domains';
 import type { SimInternals } from './internals';
 import {
   ensureComponent,
@@ -39,10 +52,17 @@ import {
   resolve,
 } from './internals';
 import type { GridLayerRef, GridLayerWriter } from './layers';
-import { allModifierSources, combineStat, statSources } from './stats';
 import type { ModifierSource, StatRef } from './stats';
 import { queueDespawn, queueSpawn } from './structural';
-import type { FieldValues, ReadView, SpawnInit, SystemContext, WriteView } from './types';
+import type {
+  FieldValues,
+  ModifierDomainWriter,
+  ReadView,
+  SpawnInit,
+  SystemContext,
+  UnlockDomainWriter,
+  WriteView,
+} from './types';
 
 function assertRunning(i: SimInternals): {
   systemId: string;
@@ -123,6 +143,32 @@ function requireNotInspector(i: SimInternals, op: string): void {
   }
 }
 
+function requireNotAfterStructural(i: SimInternals, op: string): void {
+  if (i.inAfterStructural) {
+    throw new Error(`ctx.${op} is not available inside an onAfterStructural hook`);
+  }
+}
+
+function requireIssuedModifierDomain(i: SimInternals, writer: ModifierDomainWriter): void {
+  if (!i.issuedModifierDomains.has(writer)) {
+    throw new Error(
+      `modifier domain writer for '${writer.id}' was not issued by claimModifierDomain`,
+    );
+  }
+}
+
+function requireIssuedUnlockDomain(i: SimInternals, writer: UnlockDomainWriter): void {
+  if (!i.issuedUnlockDomains.has(writer)) {
+    throw new Error(`unlock domain writer for '${writer.id}' was not issued by claimUnlockDomain`);
+  }
+}
+
+function requireKnownFaction(i: SimInternals, faction: FactionId): void {
+  if (!i.factionList.includes(faction)) {
+    throw new Error(`unknown faction ${faction}`);
+  }
+}
+
 export function createContext(i: SimInternals): SystemContext {
   function read<F extends FieldMap>(ref: ComponentRef<F>): ReadView<F>;
   function read<P extends Serializable>(def: EventDef<P> | IntentDef<P>): P[];
@@ -131,6 +177,7 @@ export function createContext(i: SimInternals): SystemContext {
     const candidate = arg as { kind?: string; type?: string };
     if (candidate.kind === 'event' || candidate.kind === 'intent') {
       requireNotInspector(i, 'read');
+      requireNotAfterStructural(i, 'read');
       return readChannel(i, candidate.type ?? '');
     }
     const ref = arg as ComponentRef;
@@ -174,11 +221,13 @@ export function createContext(i: SimInternals): SystemContext {
 
     spawn(init: SpawnInit): EntityHandle {
       requireNotInspector(i, 'spawn');
+      requireNotAfterStructural(i, 'spawn');
       return queueSpawn(i, init, () => addEntity(i.world));
     },
 
     despawn(handle: EntityHandle): void {
       requireNotInspector(i, 'despawn');
+      requireNotAfterStructural(i, 'despawn');
       queueDespawn(i, handle);
     },
 
@@ -188,12 +237,14 @@ export function createContext(i: SimInternals): SystemContext {
       values?: Partial<FieldValues<F>>,
     ): void {
       requireNotInspector(i, 'addComponent');
+      requireNotAfterStructural(i, 'addComponent');
       requireIssuedWriter(i, writer);
       i.structural.push({ kind: 'add', writer, handle, values });
     },
 
     removeComponent<F extends FieldMap>(writer: ComponentWriter<F>, handle: EntityHandle): void {
       requireNotInspector(i, 'removeComponent');
+      requireNotAfterStructural(i, 'removeComponent');
       requireIssuedWriter(i, writer);
       i.structural.push({ kind: 'remove', writer, handle });
     },
@@ -236,6 +287,7 @@ export function createContext(i: SimInternals): SystemContext {
     emit<P extends Serializable>(def: EventDef<P> | IntentDef<P>, payload: P): void {
       requireNotOnStart(i, 'emit');
       requireNotInspector(i, 'emit');
+      requireNotAfterStructural(i, 'emit');
       const state = assertRunning(i);
       if (!state.allowedEmits.has(def.type) || i.emitDefs.get(def.type) !== def) {
         throw new Error(
@@ -253,6 +305,7 @@ export function createContext(i: SimInternals): SystemContext {
     ): void {
       requireNotOnStart(i, 'schedule');
       requireNotInspector(i, 'schedule');
+      requireNotAfterStructural(i, 'schedule');
       if (!i.effects.has(type)) {
         throw new Error(`no effect handler registered for '${type}'`);
       }
@@ -310,6 +363,7 @@ export function createContext(i: SimInternals): SystemContext {
     reject(reason: string): void {
       requireNotOnStart(i, 'reject');
       requireNotInspector(i, 'reject');
+      requireNotAfterStructural(i, 'reject');
       const issuer = i.commandIssuer;
       if (issuer === undefined) {
         throw new Error('ctx.reject is only available inside a command handler');
@@ -337,41 +391,81 @@ export function createContext(i: SimInternals): SystemContext {
       return storage.fields['id']?.[id] === faction;
     },
 
+    internTags(tags: readonly string[]): number {
+      requireNotInspector(i, 'internTags');
+      return internDomainTags(i, tags);
+    },
+
+    tagsOf(id: EntityId): readonly string[] {
+      return domainTagsOf(i, id);
+    },
+
+    setModifierDomain(
+      writer: ModifierDomainWriter,
+      faction: FactionId,
+      entries: readonly FactionModifierInput[],
+    ): void {
+      requireNotInspector(i, 'setModifierDomain');
+      requireNotAfterStructural(i, 'setModifierDomain');
+      requireIssuedModifierDomain(i, writer);
+      requireKnownFaction(i, faction);
+      setDomainModifiers(i, writer, faction, entries);
+    },
+
+    clearModifierDomain(writer: ModifierDomainWriter, faction?: FactionId): void {
+      requireNotInspector(i, 'clearModifierDomain');
+      requireNotAfterStructural(i, 'clearModifierDomain');
+      requireIssuedModifierDomain(i, writer);
+      if (faction !== undefined) {
+        requireKnownFaction(i, faction);
+      }
+      clearDomainModifiers(i, writer, faction);
+    },
+
+    setUnlockDomain(
+      writer: UnlockDomainWriter,
+      faction: FactionId,
+      unlockedIds: readonly string[],
+    ): void {
+      requireNotInspector(i, 'setUnlockDomain');
+      requireNotAfterStructural(i, 'setUnlockDomain');
+      requireIssuedUnlockDomain(i, writer);
+      requireKnownFaction(i, faction);
+      setDomainUnlocks(i, writer, faction, unlockedIds);
+    },
+
+    isUnlocked(faction: FactionId, unlockId: string | undefined): boolean {
+      return isDomainUnlocked(i, faction, unlockId);
+    },
+
+    modifierEpoch(): number {
+      return i.modifierEpoch;
+    },
+
+    entityModifierCount(stat: StatRef): number {
+      return i.activeEntityModCounts[stat.index] ?? 0;
+    },
+
+    structuralRevision(): number {
+      return i.structuralRevision;
+    },
+
+    factionStat(faction: FactionId, stat: StatRef, base: number, tags?: readonly string[]): number {
+      return evalFactionStat(i, faction, stat, base, tags);
+    },
+
     stat(stat: StatRef, id: EntityId, base: number): number {
       requireNotOnStart(i, 'stat');
-      let add = 0;
-      let mul = 0;
-      for (const source of statSources(stat)) {
-        const storage = i.storages.get(source);
-        if (storage === undefined || !hasComponent(i.world, id, source)) {
-          continue;
-        }
-        const value = storage.fields['value']?.[id] ?? 0;
-        if (source.op === 'add') {
-          add += value;
-        } else {
-          mul += value;
-        }
-      }
-      return combineStat(base, add, mul);
+      return evalEntityStat(i, stat, id, base);
+    },
+
+    hasEntityModifier(stat: StatRef, id: EntityId): boolean {
+      return hasDomainEntityModifier(i, stat, id);
     },
 
     modifiersOf(id: EntityId): readonly ModifierSource[] {
       requireNotOnStart(i, 'modifiersOf');
-      const out: ModifierSource[] = [];
-      for (const source of allModifierSources()) {
-        const storage = i.storages.get(source);
-        if (storage === undefined || !hasComponent(i.world, id, source)) {
-          continue;
-        }
-        out.push({
-          stat: source.stat.id,
-          source: source.id,
-          op: source.op,
-          value: storage.fields['value']?.[id] ?? 0,
-        });
-      }
-      return out;
+      return modifiersOfEntity(i, ctx, id);
     },
   };
   return ctx;

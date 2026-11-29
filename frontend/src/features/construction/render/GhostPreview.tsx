@@ -7,7 +7,7 @@ import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { useInteractionStore } from '../../../client/interaction-store';
 import type { SimClient } from '../../../client/sim-client';
-import type { ContentDb } from '../../../content/index';
+import type { ContentDb, ResolvedStructure } from '../../../content/index';
 import { createDashRingMaterial, type DashRingMaterial } from '../../../render/dash-ring';
 import { createHoloMaterial, type HoloMaterial } from '../../../render/holo-material';
 import {
@@ -20,11 +20,12 @@ import type { SceneLayerProps } from '../../../render/scene';
 import { VISUAL } from '../../../render/theme/index';
 import { bindGeometry, useGpuResource } from '../../../render/use-gpu-resource';
 import { terrainY } from '../../../client/world';
+import { WeaponRange } from '../../combat/protocol';
 import { STATE_OPERATIONAL, StructuresChannel } from '../protocol';
 import { createSilhouetteGeometries, type SilhouetteGeometries } from './structure-geometries';
 import { structureKindHeight } from './structure-gpu';
 import { renderNowMs } from '../../../client/capture-mode';
-import { readChannel, type Snapshot } from '../../../core/index';
+import { readChannel, snapshotFactionStat, type Snapshot } from '../../../core/index';
 import { usePendingPlacementStore } from '../ui/pending-placements';
 
 const ATTACH_MATERIAL = 'material';
@@ -32,6 +33,20 @@ const ATTACH_MATERIAL = 'material';
 const CIRCLE_SEGMENTS = 64;
 const MAX_LINK_SEGS = 64;
 const MAX_PENDING_GHOSTS = 16;
+
+// Effective weapon range ring radius for a structure ghost, matching sim combat's WeaponRange scaling.
+export function ghostWeaponRange(snapshot: Snapshot | null, kind: ResolvedStructure): number {
+  if (kind.weapon === undefined || kind.weapon.range <= 0) {
+    return 0;
+  }
+  return snapshotFactionStat(
+    snapshot,
+    snapshot?.observer ?? 0,
+    WeaponRange,
+    kind.weapon.range,
+    kind.tags,
+  );
+}
 
 interface GhostFrameTargets {
   box: THREE.Mesh;
@@ -154,10 +169,10 @@ function updateGhostFrame(t: GhostFrameTargets): void {
     t.serviceDisc.scale.set(sr, sr, 1);
   }
 
-  const hasWeapon = kind.weapon !== undefined && kind.weapon.range > 0;
+  const wr = ghostWeaponRange(snapshot, kind);
+  const hasWeapon = wr > 0;
   t.weaponRing.visible = hasWeapon;
-  if (kind.weapon !== undefined && kind.weapon.range > 0) {
-    const wr = kind.weapon.range;
+  if (hasWeapon) {
     t.weaponRing.position.set(cx, groundY + 0.061, cy);
     t.weaponRing.scale.set(wr, wr, 1);
     t.dashWeaponMat.uniforms.uColor.value.set(ok ? t.accentColor : t.invalidColor);

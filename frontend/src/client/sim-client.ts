@@ -118,7 +118,8 @@ export function createSimClient(workerOrFactory: WorkerLike | (() => WorkerLike)
           }
           const incoming = message.snapshot;
           const layers = { ...(latest?.layers ?? {}), ...incoming.layers };
-          const completed: Snapshot = { ...incoming, layers };
+          const channels = { ...(latest?.channels ?? {}), ...incoming.channels };
+          const completed: Snapshot = { ...incoming, layers, channels };
           latestInspection = message.inspection ?? null;
           previous = completed;
           latest = completed;
@@ -130,7 +131,8 @@ export function createSimClient(workerOrFactory: WorkerLike | (() => WorkerLike)
         }
         const incoming = message.snapshot;
         const layers = { ...(latest?.layers ?? {}), ...incoming.layers };
-        const completed: Snapshot = { ...incoming, layers };
+        const channels = { ...(latest?.channels ?? {}), ...incoming.channels };
+        const completed: Snapshot = { ...incoming, layers, channels };
         for (const e of incoming.events) {
           eventSeq += 1;
           eventLog.push({ seq: eventSeq, type: e.type, payload: e.payload });

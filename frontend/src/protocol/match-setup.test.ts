@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { basePackManifest } from '../content/packs';
-import { toFactionId } from '../core/index';
+import { contentId, toFactionId } from '../core/index';
 import type { MatchSetup } from './match-setup';
 import { parseMatchSetup } from './match-setup';
 
@@ -96,5 +96,85 @@ describe('parseMatchSetup', () => {
     const setup = validSetup();
     setup.relations.push({ a: toFactionId(1), b: toFactionId(0), relation: 'neutral' });
     expect(errors(setup).join()).toContain('duplicate relation');
+  });
+
+  it('accepts valid carryIn.modifiers', () => {
+    const setup = validSetup();
+    const faction = setup.factions[1];
+    if (faction !== undefined) {
+      faction.carryIn = {
+        unlocks: [contentId('frontline_td:tech.turrets')],
+        modifiers: [
+          {
+            stat: contentId('frontline_td:weapon_damage'),
+            op: 'add',
+            value: 500,
+            source: contentId('frontline_td:relic.focus'),
+          },
+          {
+            stat: contentId('frontline_td:move_speed'),
+            op: 'rate_bp',
+            value: -1500,
+            source: contentId('frontline_td:curse.mud'),
+            tags: [contentId('frontline_td:kind.unit')],
+            visibility: 'faction',
+          },
+          {
+            stat: contentId('frontline_td:max_health'),
+            op: 'mult_bp',
+            value: 12000,
+            source: contentId('frontline_td:blessing.iron'),
+            visibility: 'all',
+          },
+        ],
+      };
+    }
+    const result = parseMatchSetup(setup);
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.setup.factions[1]?.carryIn.modifiers).toHaveLength(3);
+    }
+  });
+
+  it('rejects invalid carryIn.modifiers fields', () => {
+    const baseModifier = {
+      stat: contentId('frontline_td:weapon_damage'),
+      op: 'add' as const,
+      value: 100,
+      source: contentId('frontline_td:relic.focus'),
+    };
+
+    const withModifier = (mod: Record<string, unknown>) => {
+      const setup = validSetup() as unknown as {
+        factions: Array<{ carryIn: Record<string, unknown> }>;
+      };
+      const faction = setup.factions[0];
+      if (faction !== undefined) {
+        faction.carryIn = { unlocks: [], modifiers: [mod] };
+      }
+      return setup;
+    };
+
+    expect(errors(withModifier({ ...baseModifier, op: 'mul_bp' })).join()).toContain(
+      'must be one of',
+    );
+    expect(errors(withModifier({ ...baseModifier, value: 1.5 })).join()).toContain('safe integer');
+    expect(errors(withModifier({ ...baseModifier, value: 1_000_000_001 })).join()).toContain(
+      '<= 1000000000',
+    );
+    expect(errors(withModifier({ ...baseModifier, stat: 'bad-id' })).join()).toContain(
+      'valid content id',
+    );
+    expect(errors(withModifier({ ...baseModifier, source: 'bad-id' })).join()).toContain(
+      'valid content id',
+    );
+    expect(
+      errors(
+        withModifier({
+          ...baseModifier,
+          tags: Array.from({ length: 33 }, (_, i) => contentId(`frontline_td:tag_${i}`)),
+        }),
+      ).join(),
+    ).toContain('length must be <= 32');
   });
 });

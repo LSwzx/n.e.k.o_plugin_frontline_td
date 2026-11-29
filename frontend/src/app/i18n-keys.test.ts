@@ -3,11 +3,17 @@
 // a translation in BOTH locales.
 import { describe, expect, it } from 'vitest';
 import { loadContent, localName } from '../content/index';
+import { allStatDefs } from '../core/index';
+import '../features/capture/protocol';
+import '../features/combat/protocol';
 import { BUILD_CATEGORIES } from '../features/construction/content';
 import { STATE_NAMES } from '../features/construction/protocol';
 import { FOOTPRINT_CODES, RANGE_CODES } from '../features/construction/rules/index';
 import { CARGO_CLASSES, UNMET_REASONS } from '../features/logistics/protocol';
+import '../features/movement/protocol';
 import { PRODUCTION_STATES } from '../features/production/protocol';
+import '../features/vision/protocol';
+import '../modes/assault/protocol';
 import { KEYBINDING_GROUPS } from '../input/keymap';
 import en from '../i18n/locales/en.json';
 import zhCN from '../i18n/locales/zh-CN.json';
@@ -23,6 +29,7 @@ const REJECT_CODES = [
   'invalid_order',
   'invalid_units',
   'no_squad',
+  'locked',
 ] as const;
 // Waiting-reason codes reported by the construction inspector.
 const WAITING_CODES = [
@@ -34,7 +41,8 @@ const WAITING_CODES = [
   'units_in_way',
   'terrain',
 ] as const;
-const MOD_SOURCES = ['energy_low', 'energy_empty'] as const;
+const MOD_SOURCES = ['energy_low', 'energy_empty', 'power_out'] as const;
+const CURVE_KINDS = ['linear', 'hyperbolic', 'log', 'sigmoid', 'tanh'] as const;
 const SHARED_HUD_KEYS = [
   'hud.guide_title',
   'hud.guide_collapse',
@@ -59,6 +67,9 @@ const SHARED_HUD_KEYS = [
   'hud.minimap_toggle',
   'hud.queued_paused',
   'minimap.aria_label',
+  'inspector.waiting_locked',
+  'prod.locked',
+  'mod_scope.faction',
 ] as const;
 
 type Messages = Record<string, unknown>;
@@ -90,10 +101,12 @@ const cargoNames = db.cargos.list.map((c) => localName(c.id));
 const structureNames = db.structures.list.map((s) => localName(s.id));
 const unitNames = db.units.list.map((u) => localName(u.id));
 const surfaceNames = db.surfaces.list.map((s) => localName(s.id));
+const statNames = allStatDefs().map((s) => localName(s.id));
 const helpKeys = KEYBINDING_GROUPS.flatMap((g) => [g.titleKey, ...g.entries.map((e) => e.descKey)]);
 
 describe('i18n protocol-code coverage', () => {
   it('covers every code/name/surface/category/help key in English and Chinese', () => {
+    expect(statNames.length).toBeGreaterThan(0);
     for (const bundle of [en, zhCN] as Messages[]) {
       assertKeys(
         bundle,
@@ -119,6 +132,16 @@ describe('i18n protocol-code coverage', () => {
         bundle,
         MOD_SOURCES.map((m) => `mod.${m}`),
         'mod',
+      );
+      assertKeys(
+        bundle,
+        statNames.map((s) => `stat.${s}`),
+        'stat',
+      );
+      assertKeys(
+        bundle,
+        CURVE_KINDS.map((c) => `mod_curve.${c}`),
+        'mod_curve',
       );
       assertKeys(
         bundle,

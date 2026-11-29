@@ -5,6 +5,7 @@ import type {
   EntityId,
   EventDef,
   FactionId,
+  FactionModifierInput,
   FactionRelation,
   Inspection,
   IntentDef,
@@ -35,6 +36,20 @@ export type SpawnInit = readonly (readonly [ComponentRef, Partial<FieldValues<Fi
 
 type AnyChannelDef = EventDef<never> | IntentDef<never>;
 type ReadonlyUint32Array = Readonly<Uint32Array>;
+
+// A domain writer token: only the module that claimed the modifier domain can
+// replace or clear its faction modifier entries. Created by SimBuilder.claimModifierDomain.
+export interface ModifierDomainWriter {
+  readonly id: string;
+  readonly ownerId: string;
+}
+
+// A domain writer token: only the module that claimed the unlock domain can
+// update its faction unlock ids. Created by SimBuilder.claimUnlockDomain.
+export interface UnlockDomainWriter {
+  readonly id: string;
+  readonly ownerId: string;
+}
 
 // The context a system / effect / command handler / snapshot builder sees.
 export interface SystemContext {
@@ -71,11 +86,40 @@ export interface SystemContext {
   writeLayer(writer: GridLayerWriter, faction?: FactionId): FieldArray;
   reject(reason: string): void;
   ownedBy(handle: EntityHandle, faction: FactionId): boolean;
-  // Effective stat for an entity: base plus the entity's active modifiers
-  // (adds sum, mul_bp sums into one clamped basis-point multiplier).
+  // Interns a set of SubjectTags into a canonical u16 table index (0 for empty).
+  internTags(tags: readonly string[]): number;
+  // Returns the canonical sorted unique tags interned for an entity.
+  tagsOf(id: EntityId): readonly string[];
+  // Replaces all faction modifier entries owned by `writer` for `faction`.
+  setModifierDomain(
+    writer: ModifierDomainWriter,
+    faction: FactionId,
+    entries: readonly FactionModifierInput[],
+  ): void;
+  // Clears faction modifier entries owned by `writer` (for one faction, or all if omitted).
+  clearModifierDomain(writer: ModifierDomainWriter, faction?: FactionId): void;
+  // Replaces all unlock ids owned by `writer` for `faction`.
+  setUnlockDomain(
+    writer: UnlockDomainWriter,
+    faction: FactionId,
+    unlockedIds: readonly string[],
+  ): void;
+  // Returns true when `unlockId` is undefined or unlocked for `faction` in any domain.
+  isUnlocked(faction: FactionId, unlockId: string | undefined): boolean;
+  // Monotonic counter incremented whenever any modifier domain changes.
+  modifierEpoch(): number;
+  // Count of live entity-level ModifierRef components currently attached for `stat`.
+  entityModifierCount(stat: StatRef): number;
+  // Monotonic counter incremented when any live structural change applies.
+  structuralRevision(): number;
+  // Effective stat for a faction from `base` using active faction domain modifiers matching `tags`.
+  factionStat(faction: FactionId, stat: StatRef, base: number, tags?: readonly string[]): number;
+  // Effective stat for an entity: combines matching faction domain modifiers
+  // and entity-level ModifierRef components via evaluateStat.
   stat(stat: StatRef, id: EntityId, base: number): number;
-  // The entity's active modifiers sorted by (stat id, source id) — the
-  // explanation data behind stat().
+  // Returns true if the live entity carries any entity-level ModifierRef for `stat`.
+  hasEntityModifier(stat: StatRef, id: EntityId): boolean;
+  // The entity's active modifiers (entity + matching faction) sorted canonically.
   modifiersOf(id: EntityId): readonly ModifierSource[];
 }
 
@@ -132,6 +176,8 @@ export interface SimBuilder {
   ownComponent<F extends FieldMap>(ref: ComponentRef<F>): void;
   claimWriter<F extends FieldMap>(ref: ComponentRef<F>): ComponentWriter<F>;
   claimLayerWriter(ref: GridLayerRef): GridLayerWriter;
+  claimModifierDomain(id: string): ModifierDomainWriter;
+  claimUnlockDomain(id: string): UnlockDomainWriter;
   system(spec: SystemSpec): void;
   effect(
     type: string,
@@ -155,6 +201,13 @@ export interface SimBuilder {
   // onStart entities exist before tick 0. emit/read/schedule/reject throw
   // inside a hook. Hooks run in registration order.
   onStart(fn: (ctx: SystemContext) => void): void;
+  // Runs right after structural ops apply in createSimulation and at the end
+  // of every tick (not on restoreSimulation). Write-enabled for components;
+  // structural ops, message channels, and domain writes throw inside it.
+  onAfterStructural(fn: (ctx: SystemContext) => void): void;
+  // Binds an applicability predicate for `stat` so ctx.modifiersOf includes
+  // faction modifiers for `stat` only when at least one bound predicate holds.
+  bindStat(stat: StatRef, applicability: (ctx: SystemContext, id: EntityId) => boolean): void;
   // Contributes a section to Simulation.inspect for entities this module
   // explains (returns null to omit). Runs read-only: emit/read/schedule/
   // reject/write/spawn/despawn/add/remove throw inside the callback.
@@ -171,7 +224,12 @@ export interface SimModule {
 
 export interface SimConfig {
   seed: number;
-  factions: readonly { id: FactionId }[];
+  factions: readonly {
+    id: FactionId;
+    vision?: 'fog' | 'omniscient';
+    unlocks?: readonly string[];
+    modifiers?: readonly FactionModifierInput[];
+  }[];
   relations: readonly { a: FactionId; b: FactionId; relation: FactionRelation }[];
   grid: { width: number; height: number };
   rngStreams: readonly { id: string; purpose: string }[];
@@ -201,6 +259,8 @@ export interface SimManifest {
     states: string[];
     inspectors: string[];
     probes: string[];
+    modifierDomains: string[];
+    unlockDomains: string[];
   }[];
   components: {
     id: string;

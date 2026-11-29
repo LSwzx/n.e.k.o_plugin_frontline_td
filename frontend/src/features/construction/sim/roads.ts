@@ -5,11 +5,17 @@
 // attached to the project's upstream node (FixedAttach).
 import type { ContentDb } from '../../../content/index';
 import type { EntityHandle, EntityId, FactionId } from '../../../core/index';
-import { floorDiv } from '../../../core/index';
+import { MILLI, floorDiv } from '../../../core/index';
 import type { SimBuilder, SystemContext } from '../../../kernel/index';
-import { Faction, InWorld, UnderConstruction } from '../../../kernel/index';
+import { Faction, InWorld, SubjectTags, UnderConstruction } from '../../../kernel/index';
 import { Position } from '../../movement/sim/index';
-import { RoadWorksChannel, UpgradeLinksCommand } from '../protocol';
+import {
+  BuildCost,
+  BuildSpeed,
+  ROAD_SEGMENT_TAGS,
+  RoadWorksChannel,
+  UpgradeLinksCommand,
+} from '../protocol';
 import type { RoadSegmentDesc, RoadWorks } from '../protocol';
 import { Construction, MODE_BUILD, RoadSegment } from './components';
 import type { ConstructionEnv, RoadProject } from './env';
@@ -38,12 +44,22 @@ function spawnRoadSegment(
   }
   const w = env.terrain.width;
   const mid = cells[cells.length >> 1] ?? 0;
+  const faction = p.faction as FactionId;
+  const totalTicks = Math.max(1, cells.length * (lvl.ticksPerCell ?? 1));
+  const total = Math.min(2_000_000_000, totalTicks * MILLI);
+  const costBp = ctx.factionStat(faction, BuildCost, 10000, ROAD_SEGMENT_TAGS);
   const desc: RoadSegmentDesc = {
     level: p.level,
     cells: cells.length,
-    totalTicks: cells.length * (lvl.ticksPerCell ?? 1),
+    totalTicks,
     hp: lvl.segmentHp ?? 1,
-    cost: (lvl.cost ?? []).map((c) => ({ cargo: c.cargo, milli: c.milli * cells.length })),
+    cost: (lvl.cost ?? [])
+      .map((c) => {
+        const raw = (BigInt(c.milli) * BigInt(cells.length) * BigInt(costBp)) / 10000n;
+        const milli = Number(raw <= 0n ? 0n : raw >= 2_000_000_000n ? 2_000_000_000n : raw);
+        return { cargo: c.cargo, milli };
+      })
+      .filter((c) => c.milli > 0),
     node: p.upstream,
     // Last mile = cumulative path cost to the segment's far end.
     lastMile: p.cum[start + cells.length - 1] ?? 0,
@@ -51,9 +67,10 @@ function spawnRoadSegment(
   const handle = ctx.spawn([
     [Faction, { id: p.faction }],
     [InWorld],
+    [SubjectTags, { id: ctx.internTags(ROAD_SEGMENT_TAGS) }],
     [Position, { x: (mid % w) + 0.5, y: ((mid / w) | 0) + 0.5 }],
     [UnderConstruction],
-    [Construction, { progress: 0, total: desc.totalTicks, mode: MODE_BUILD }],
+    [Construction, { progress: 0, total, mode: MODE_BUILD }],
     [RoadSegment, { project: pid }],
     ...env.segmentParts.flatMap((f) => f(desc, ctx.tick)),
   ]);
@@ -209,9 +226,13 @@ export function registerRoads(
         if (p === undefined || handle === null) {
           continue;
         }
-        const total = consR.total[id] ?? 1;
+        if (!ctx.isValid(p.upstream as EntityHandle)) {
+          continue;
+        }
+        const total = consR.total[id] ?? MILLI;
         const allowed = deliveredAllowed(ctx, id, total);
-        const next = Math.min((consR.progress[id] ?? 0) + 1, allowed);
+        const stepWork = ctx.stat(BuildSpeed, id as EntityId, MILLI);
+        const next = Math.min((consR.progress[id] ?? 0) + stepWork, allowed);
         cons.progress[id] = next;
         if (next < total) {
           continue;

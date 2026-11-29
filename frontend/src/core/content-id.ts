@@ -5,6 +5,7 @@ import type { Brand } from './brand';
 // GitHub id (with '-' folded to '_') and a dot, e.g. 'wislap.frontline_td'.
 export type ContentId = Brand<string, 'ContentId'>;
 
+const MAX_CONTENT_ID_LENGTH = 128;
 const MARKET_PACK_RE = /^[a-z][a-z0-9_]*$/;
 const LOCAL_PACK_RE = /^[a-z0-9_]+\.[a-z][a-z0-9_]*$/;
 const DOTTED_NAME_RE = /^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$/;
@@ -14,6 +15,9 @@ export function isPackId(s: string): boolean {
 }
 
 export function parseContentId(s: string): { pack: string; name: string } | null {
+  if (s.length > MAX_CONTENT_ID_LENGTH) {
+    return null;
+  }
   const sep = s.indexOf(':');
   if (sep < 0) {
     return null;

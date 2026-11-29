@@ -6,8 +6,9 @@
 
 ## 公开接口
 - `content.ts`：`unitSchema`、`UnitContent`（speed 装载时换算为
-  格/tick；`vision` 视野半径；`visual { shape, scale }` 渲染参数，
-  渲染层统一合批绘制机器人轮廓，按 `scale` 缩放）。
+  格/tick；`vision` 视野半径；可选 `tags`/`requiresUnlock` 能力标签与
+  解锁键，ADR 0067；`visual { shape, scale }` 渲染参数，渲染层统一合批
+  绘制机器人轮廓，按 `scale` 缩放）。
 - `sim/index.ts`：`createUnitsModule(db, terrain, starts, unitParts?,
   readouts?)`；`DenseUnitsChannel`；`StartUnit`/`FactionStart`/
   `DenseUnits`；组件 `UnitKind`。
@@ -28,7 +29,9 @@
 
 ## 拥有的组件
 - `UnitKind { kind: u16 }`（内容索引；spawn 烘入，归属本模块、
-  无字段写者，ADR 0047）。Position/Velocity/Mover 归 movement。
+  无字段写者，ADR 0047）；开局与运行期出怪同时烘入内核契约组件
+  `SubjectTags`（`u16` 原型能力标签集，ADR 0067）。
+  Position/Velocity/Mover 归 movement。本模块不拥有 `StatDef`。
 
 ## 不变量
 - 开局与运行期 `units.spawn` 按净空档螺旋找足迹：标准档占单格、重型档
@@ -47,4 +50,5 @@
   [ADR 0047](../../../../docs/adr/0047-component-ownership-manifest.md)、
   [ADR 0052](../../../../docs/adr/0052-terrain-clearance-tiers-and-smooth-flow-gradients.md)、
   [ADR 0062](../../../../docs/adr/0062-client-contribution-registry.md)、
-  [ADR 0063](../../../../docs/adr/0063-field-visual-pipeline-hud-and-camera-evolution.md)。
+  [ADR 0063](../../../../docs/adr/0063-field-visual-pipeline-hud-and-camera-evolution.md)、
+  [ADR 0067](../../../../docs/adr/0067-global-stat-curves-modifier-and-unlock-domains.md)。

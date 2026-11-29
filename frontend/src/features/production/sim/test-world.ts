@@ -10,6 +10,7 @@ import type {
   CommandRejectedPayload,
   EntityHandle,
   FactionId,
+  FactionModifierInput,
   Serializable,
 } from '../../../core/index';
 import { Faction, InWorld, createSimulation } from '../../../kernel/index';
@@ -79,6 +80,9 @@ export interface WorldOpts {
   entities?: readonly TestEnt[];
   starts?: readonly FactionStart[];
   factions?: readonly number[];
+  modifiers?: readonly FactionModifierInput[];
+  unlocks?: readonly string[];
+  db?: ContentDb;
   // Install the units module so units.spawn intents resolve.
   withUnits?: boolean;
   extraModules?: readonly SimModule[];
@@ -99,7 +103,8 @@ export interface BuiltWorld {
   attach(s: ReturnType<typeof createSimulation>): void;
 }
 
-function buildWorld(opts: WorldOpts): BuiltWorld {
+export function buildWorld(opts: WorldOpts): BuiltWorld {
+  const db = opts.db ?? DB;
   const grid = makeGrid(opts.rows);
   const terrain = createTerrainModule(grid, SURFACES);
   const pathing = createPathingModule(terrain.api, 1);
@@ -107,15 +112,15 @@ function buildWorld(opts: WorldOpts): BuiltWorld {
     pathing.api.invalidateCells(cells);
   });
   const movement = createMovementModule(terrain.api, pathing.api);
-  const logistics = createLogisticsModule(DB, terrain.api, { starts: opts.starts ?? [] });
+  const logistics = createLogisticsModule(db, terrain.api, { starts: opts.starts ?? [] });
   terrain.api.onBlockedChange((cells, blocked) => {
     logistics.blockersChanged(cells, blocked);
   });
-  const construction = createConstructionModule(DB, terrain.api, logistics, {
+  const construction = createConstructionModule(db, terrain.api, logistics, {
     structureParts: [logisticsStructureParts, productionStructureParts],
     starts: opts.starts ?? [],
   });
-  const production = createProductionModule(DB);
+  const production = createProductionModule(db);
 
   const handles: EntityHandle[] = [];
   const spawner: SimModule = {
@@ -129,7 +134,11 @@ function buildWorld(opts: WorldOpts): BuiltWorld {
     },
   };
 
-  const factions = (opts.factions ?? [1]).map((f) => ({ id: toFactionId(f) }));
+  const factions = (opts.factions ?? [1]).map((f) => ({
+    id: toFactionId(f),
+    ...(f === 1 && opts.modifiers !== undefined ? { modifiers: opts.modifiers } : {}),
+    ...(f === 1 && opts.unlocks !== undefined ? { unlocks: opts.unlocks } : {}),
+  }));
   const config: SimConfig = {
     seed: 7,
     factions,
@@ -146,7 +155,7 @@ function buildWorld(opts: WorldOpts): BuiltWorld {
     construction,
     production,
     ...(opts.withUnits === true
-      ? [createUnitsModule(DB, terrain.api, opts.starts ?? [], [logisticsUnitParts])]
+      ? [createUnitsModule(db, terrain.api, opts.starts ?? [], [logisticsUnitParts])]
       : []),
     spawner,
     ...(opts.extraModules ?? []),

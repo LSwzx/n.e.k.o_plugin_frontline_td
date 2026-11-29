@@ -9,7 +9,13 @@ import { TICKS_PER_SECOND } from '../../core/index';
 import { Core, Structure } from '../../features/construction/sim/index';
 import { Faction, InWorld } from '../../kernel/index';
 import type { SimModule } from '../../kernel/index';
-import { AssaultChannel, AssaultEliminated, AssaultEnded } from './protocol';
+import {
+  AssaultChannel,
+  AssaultEliminated,
+  AssaultEnded,
+  DirectorBreather,
+  DirectorWaveCap,
+} from './protocol';
 
 const CHECK_PERIOD = 20;
 const DEFAULT_LIMIT_TICKS = 40 * 60 * TICKS_PER_SECOND;
@@ -30,6 +36,8 @@ export function createVictoryModule(options: VictoryOptions = {}): SimModule {
   return {
     id: 'frontline_td:assault.victory',
     install(builder) {
+      builder.bindStat(DirectorWaveCap, () => false);
+      builder.bindStat(DirectorBreather, () => false);
       builder.state('frontline_td:assault.victory', {
         save: () => ({
           eliminated: [...env.eliminated].sort((a, b) => a - b),

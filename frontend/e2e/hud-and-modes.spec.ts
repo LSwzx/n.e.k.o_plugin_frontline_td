@@ -846,4 +846,103 @@ test.describe('en-US HUD layout', () => {
 
     expect(failures).toEqual([]);
   });
+
+  test('800x600 ModifiersSection in InspectorPanel with DebugPanel and KeyGuideRail stays in-bounds and non-overlapping', async ({
+    page,
+  }) => {
+    const failures = collectFailures(page);
+    await page.setViewportSize({ width: 800, height: 600 });
+    await page.addInitScript(() => {
+      const OrigWorker = window.Worker;
+      class PatchedWorker extends OrigWorker {
+        override postMessage(
+          message: unknown,
+          transferOrOptions?: StructuredSerializeOptions | Transferable[],
+        ): void {
+          if (
+            typeof message === 'object' &&
+            message !== null &&
+            'kind' in message &&
+            message.kind === 'start' &&
+            'setup' in message
+          ) {
+            const setup = structuredClone(message.setup) as {
+              factions?: { id: number; carryIn?: { unlocks: string[]; modifiers?: unknown[] } }[];
+            };
+            const f1 = setup.factions?.find((f) => f.id === 1) ?? setup.factions?.[0];
+            if (f1 !== undefined) {
+              const existing = f1.carryIn?.modifiers ?? [];
+              f1.carryIn = {
+                unlocks: f1.carryIn?.unlocks ?? [],
+                modifiers: [
+                  ...existing,
+                  {
+                    stat: 'frontline_td:combat.max_health',
+                    op: 'rate_bp',
+                    value: 2500,
+                    source: 'frontline_td:tech.reinforced_hull',
+                  },
+                  {
+                    stat: 'frontline_td:combat.max_health',
+                    op: 'mult_bp',
+                    value: 1000,
+                    source: 'frontline_td:overclock',
+                  },
+                  {
+                    stat: 'frontline_td:construction.salvage_rate',
+                    op: 'rate_bp',
+                    value: 5000,
+                    source: 'frontline_td:tech.recycling',
+                  },
+                  {
+                    stat: 'frontline_td:logistics.cargo_capacity',
+                    op: 'rate_bp',
+                    value: 5000,
+                    source: 'frontline_td:tech.capacitors',
+                  },
+                ],
+              };
+            }
+            super.postMessage({ ...message, setup });
+            return;
+          }
+          if (transferOrOptions !== undefined) {
+            super.postMessage(message, transferOrOptions as StructuredSerializeOptions);
+          } else {
+            super.postMessage(message);
+          }
+        }
+      }
+      window.Worker = PatchedWorker;
+    });
+    await bootAndWaitForTick(page);
+
+    const topLeft = page.locator('[data-hud-slot="topLeft"]');
+    const middleLeft = page.locator('[data-hud-slot="middleLeft"]');
+    const bottomCenter = page.locator('[data-hud-slot="bottomCenter"]');
+    const bottomRight = page.locator('[data-hud-slot="bottomRight"]');
+
+    await page.keyboard.press('F2');
+    await expect(page.locator('[data-mode="build"]')).toBeVisible();
+    await expect(bottomCenter.getByRole('button', { name: /Turret/ })).toBeVisible();
+
+    // Box-select Main Base so InspectorPanel opens in bottomRight with ModifiersSection groups.
+    await page.mouse.move(800 * 0.35, 600 * 0.35);
+    await page.mouse.down();
+    await page.mouse.move(800 * 0.65, 600 * 0.72, { steps: 8 });
+    await page.mouse.up();
+    await expect(bottomRight).toContainText('Main Base');
+    await expect(bottomRight.locator('[class*="modGroup"]').first()).toBeVisible();
+    await expect(bottomRight.locator('[class*="modGroup"]')).toHaveCount(3);
+    await expect(bottomRight).toContainText('×');
+
+    await page.keyboard.press('Backquote');
+    await expect(topLeft).toContainText('TELEMETRY');
+    await page.keyboard.press('KeyK');
+    await expect(middleLeft).toContainText('Key guide');
+
+    await assertHudBoundsAndNonOverlap(page, '800x600 modifiers+inspector+debug+keyguide');
+
+    expect(failures).toEqual([]);
+  });
 });

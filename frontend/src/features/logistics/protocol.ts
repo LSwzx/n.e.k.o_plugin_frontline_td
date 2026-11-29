@@ -1,7 +1,43 @@
 // Logistics protocol (ADR 0025): the intents other features emit, the
 // set_priorities command, the per-observer network snapshot channel, and
 // the shared cargo-class / unmet-reason codes.
-import { defineCommand, defineIntent, defineSnapshotChannel, s } from '../../core/index';
+import {
+  defineCommand,
+  defineIntent,
+  defineSnapshotChannel,
+  defineStat,
+  s,
+} from '../../core/index';
+
+export const MAX_CARGO_MILLI = 2_000_000_000;
+
+// Vehicle cargo load per logistics trip in milli (linear response, floor-quantized, [1, 10_000_000]; ADR 0067).
+export const LogisticsLoad = defineStat('frontline_td:logistics.vehicle_load', {
+  curve: { kind: 'linear' },
+  min: 1,
+  max: 10_000_000,
+  quantize: 'floor',
+  displayUnit: 'milli',
+});
+
+// Passive per-cycle slot consumption magnitude in milli (hyperbolic response, floor-quantized, [0, MAX_CARGO_MILLI]; ADR 0067).
+export const SupplyUpkeep = defineStat('frontline_td:logistics.supply_upkeep', {
+  curve: { kind: 'hyperbolic', capBp: 20000, halfAtBp: 10000 },
+  min: 0,
+  max: MAX_CARGO_MILLI,
+  quantize: 'floor',
+  lowerIsBetter: true,
+  displayUnit: 'milli',
+});
+
+// Cargo store slot capacity in milli (linear response, floor-quantized, [1, MAX_CARGO_MILLI]; ADR 0067).
+export const CargoCapacity = defineStat('frontline_td:logistics.cargo_capacity', {
+  curve: { kind: 'linear' },
+  min: 1,
+  max: MAX_CARGO_MILLI,
+  quantize: 'floor',
+  displayUnit: 'milli',
+});
 
 // Cargo slot class codes (CargoStore.cls{i}).
 export const CARGO_CONSTRUCTION = 1;
@@ -41,6 +77,7 @@ export const ROAD_LAYER_ID = 'frontline_td:logistics.road';
 export const SLOT_EXPORT = 1;
 export const SLOT_SITE = 2;
 export const SLOT_FROM_RESERVE = 4;
+export const SLOT_SPAWN_FILLED = 8;
 
 // Other features only emit these; logistics is the sole reader/resolver.
 // cargo is the content-registry index, amount is milli.

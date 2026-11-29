@@ -3,17 +3,23 @@
 // The spatial hash is movement-internal until combat needs it (M3).
 import type { EntityHandle, Serializable } from '../../../core/index';
 import { CombatDied } from '../../combat/protocol';
-import type { ComponentWriter, SimModule, SpawnInit } from '../../../kernel/index';
+import type { SimModule, SpawnInit } from '../../../kernel/index';
 import type { PathingApi } from '../../pathing/sim/index';
 import type { TerrainApi } from '../../terrain/sim/index';
 import { FormationGuide, MoveTarget, Mover, Position, RouteFollow, Velocity } from './components';
 import { clearFormationGuide, installMovementIntents, releaseHeldGoal } from './intents';
 import { makeIntegrate } from './integrate';
-import { createRouteChainStore, releaseRouteFollow, type RouteFollowView } from './route-chain';
+import {
+  createRouteChainStore,
+  releaseRouteFollow,
+  type RouteChainStore,
+  type RouteFollowView,
+} from './route-chain';
 import { makeSeparate } from './separate';
 import { makeSteer } from './steer';
+import { MoveSpeed } from '../protocol';
 
-export { MoveSpeed } from './steer';
+export { MoveSpeed };
 
 // Spawn tuples for a movable entity: callers add Faction/InWorld/UnitKind.
 export function moverComponents(
@@ -34,34 +40,39 @@ export function moverComponents(
 }
 
 export function createMovementModule(terrain: TerrainApi, pathing: PathingApi): SimModule {
-  let velW: ComponentWriter<{ x: 'f64'; y: 'f64' }>;
-  let posW: ComponentWriter<{ x: 'f64'; y: 'f64' }>;
-  let tgtW: ComponentWriter<{ goal: 'u32'; x: 'f64'; y: 'f64'; active: 'u8'; stall: 'u8' }>;
-  let guideW: ComponentWriter<{ maxSpeed: 'f64'; active: 'u8' }>;
-  let routeW: ComponentWriter<{ chain: 'u32'; gate: 'u16'; lane: 'f64'; active: 'u8' }>;
-  const routes = createRouteChainStore();
+  const routeRefs: WeakRef<RouteChainStore>[] = [];
   terrain.onBlockedChange(() => {
-    routes.rejoinMemo.reset();
+    for (let i = routeRefs.length - 1; i >= 0; i--) {
+      const r = routeRefs[i]?.deref();
+      if (r === undefined) {
+        routeRefs.splice(i, 1);
+      } else {
+        r.rejoinMemo.reset();
+      }
+    }
   });
-  const separate = makeSeparate(terrain, () => velW);
-  const steer = makeSteer(terrain, pathing, routes, separate, {
-    vel: () => velW,
-    tgt: () => tgtW,
-    guide: () => guideW,
-    route: () => routeW,
-  });
-  const integrate = makeIntegrate(terrain, { pos: () => posW, vel: () => velW });
 
   return {
     id: 'frontline_td:movement',
     install(builder) {
-      velW = builder.claimWriter(Velocity);
-      posW = builder.claimWriter(Position);
-      tgtW = builder.claimWriter(MoveTarget);
-      guideW = builder.claimWriter(FormationGuide);
-      routeW = builder.claimWriter(RouteFollow);
+      const velW = builder.claimWriter(Velocity);
+      const posW = builder.claimWriter(Position);
+      const tgtW = builder.claimWriter(MoveTarget);
+      const guideW = builder.claimWriter(FormationGuide);
+      const routeW = builder.claimWriter(RouteFollow);
+      const routes = createRouteChainStore();
+      routeRefs.push(new WeakRef(routes));
+      const separate = makeSeparate(terrain, () => velW);
+      const steer = makeSteer(terrain, pathing, routes, separate, {
+        vel: () => velW,
+        tgt: () => tgtW,
+        guide: () => guideW,
+        route: () => routeW,
+      });
+      const integrate = makeIntegrate(terrain, { pos: () => posW, vel: () => velW });
       // Mover is read-only after spawn (stats come from content).
       builder.ownComponent(Mover);
+      builder.bindStat(MoveSpeed, (ctx, id) => ctx.has(Mover, id));
 
       builder.state('frontline_td:movement.routes', {
         save: () => ({ routes: routes.save(), blocked: separate.saveBlocked() }),

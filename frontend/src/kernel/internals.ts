@@ -1,5 +1,4 @@
 import { createEntityIndex, createWorld, registerComponent } from 'bitecs';
-import type { World } from 'bitecs';
 import type {
   CommandDef,
   CommandEnvelope,
@@ -7,22 +6,38 @@ import type {
   EntityId,
   EventDef,
   FactionId,
+  FactionModifierEntry,
   FactionRelation,
   IntentDef,
   RngState,
   Serializable,
   Snapshot,
 } from '../core/index';
-import { createRngState, handleGeneration, handleId } from '../core/index';
+import { COMMAND_REJECTED, createRngState, handleGeneration, handleId } from '../core/index';
 import type { ComponentRef, ComponentStorage, ComponentWriter, FieldArray } from './components';
 import { createStorage } from './components';
+import type { DomainInternals } from './domains';
+import {
+  canonicalizeModifierEntries,
+  canonicalizeUnlocks,
+  isAliveEntity,
+  rebuildActiveDomainStatMask,
+} from './domains';
 import type { GridLayerRef, GridLayerWriter, LayerStorage } from './layers';
 import { createLayerStorage } from './layers';
-import { COMMAND_REJECTED } from '../core/index';
-import { Faction, InWorld, UnderConstruction } from './contracts';
-import type { CommandHandler, Controller, EffectHandler, SimConfig, SystemContext } from './types';
+import { Faction, InWorld, SubjectTags, UnderConstruction } from './contracts';
+import type {
+  CommandHandler,
+  Controller,
+  EffectHandler,
+  ModifierDomainWriter,
+  SimConfig,
+  SystemContext,
+  UnlockDomainWriter,
+} from './types';
 
 export const CONTROLLER_STREAM_ID = 'frontline_td:controller';
+export const CARRY_IN_DOMAIN_ID = 'frontline_td:kernel.carry_in';
 
 export interface LogEntry {
   seq: number;
@@ -79,19 +94,12 @@ export interface SystemRecord {
   run: (ctx: SystemContext) => void;
 }
 
-type EntityIndex = ReturnType<typeof createEntityIndex>;
-
-export interface SimInternals {
-  world: World;
-  entityIndex: EntityIndex;
+export interface SimInternals extends DomainInternals {
   generations: Uint32Array;
   tick: number;
   config: SimConfig;
-  factionList: FactionId[];
   relations: Map<string, FactionRelation>;
 
-  componentDefs: Map<string, ComponentRef>;
-  storages: Map<ComponentRef, ComponentStorage>;
   writers: Map<ComponentRef, string>;
   // Owning module per component (ADR 0047): set by ownComponent, implied
   // by claimWriter, 'kernel' for contract components.
@@ -156,7 +164,7 @@ export interface SimInternals {
   queryCache: Map<string, Uint32Array>;
   structural: StructuralOp[];
   pendingSpawns: Set<number>;
-  cancelledSpawns: Set<number>;
+  structuralRevision: number;
 
   runState: {
     systemId: string;
@@ -170,6 +178,10 @@ export interface SimInternals {
   onStartHooks: { moduleId: string; fn: (ctx: SystemContext) => void }[];
   inOnStart: boolean;
 
+  // Post-structural sync hooks run after applyStructural in createSimulation and stepOnce.
+  afterStructuralHooks: { moduleId: string; fn: (ctx: SystemContext) => void }[];
+  inAfterStructural: boolean;
+
   // Read-only entity inspectors (Simulation.inspect); inInspector forbids
   // every mutating context method while a callback runs.
   inspectors: Map<
@@ -180,6 +192,11 @@ export interface SimInternals {
     }
   >;
   inInspector: boolean;
+
+  modifierDomainOwners: Map<string, string>;
+  issuedModifierDomains: Set<ModifierDomainWriter>;
+  unlockDomainOwners: Map<string, string>;
+  issuedUnlockDomains: Set<UnlockDomainWriter>;
 }
 
 const DEFAULT_CAPACITY = 1024;
@@ -222,6 +239,29 @@ export function createInternals(config: SimConfig): SimInternals {
       controller.faction,
       createRngState(config.seed, `${CONTROLLER_STREAM_ID}#${controller.faction}`),
     );
+  }
+
+  const omniscientFactions = new Set<FactionId>();
+  const modifierDomains = new Map<string, Map<number, FactionModifierEntry[]>>();
+  const unlockDomains = new Map<string, Map<number, string[]>>();
+  const carryInModifiers = new Map<number, FactionModifierEntry[]>();
+  const carryInUnlocks = new Map<number, string[]>();
+  for (const f of config.factions) {
+    if (f.vision === 'omniscient') {
+      omniscientFactions.add(f.id);
+    }
+    if (f.modifiers !== undefined && f.modifiers.length > 0) {
+      carryInModifiers.set(f.id, canonicalizeModifierEntries(CARRY_IN_DOMAIN_ID, f.modifiers));
+    }
+    if (f.unlocks !== undefined && f.unlocks.length > 0) {
+      carryInUnlocks.set(f.id, canonicalizeUnlocks(f.unlocks));
+    }
+  }
+  if (carryInModifiers.size > 0) {
+    modifierDomains.set(CARRY_IN_DOMAIN_ID, carryInModifiers);
+  }
+  if (carryInUnlocks.size > 0) {
+    unlockDomains.set(CARRY_IN_DOMAIN_ID, carryInUnlocks);
   }
 
   const internals: SimInternals = {
@@ -269,21 +309,44 @@ export function createInternals(config: SimConfig): SimInternals {
     structural: [],
     pendingSpawns: new Set(),
     cancelledSpawns: new Set(),
+    structuralRevision: 0,
     runState: null,
     onStartHooks: [],
     inOnStart: false,
+    afterStructuralHooks: [],
+    inAfterStructural: false,
     inspectors: new Map(),
     inInspector: false,
+    omniscientFactions,
+    modifierEpoch: 1,
+    unlockEpoch: 1,
+    tagSets: [[]],
+    tagSetMap: new Map([['', 0]]),
+    modifierDomains,
+    modifierDomainOwners: new Map([[CARRY_IN_DOMAIN_ID, 'kernel']]),
+    issuedModifierDomains: new Set(),
+    unlockDomains,
+    unlockDomainOwners: new Map([[CARRY_IN_DOMAIN_ID, 'kernel']]),
+    issuedUnlockDomains: new Set(),
+    statBucketCache: new Map(),
+    activeDomainStatMask: [],
+    hasAnyDomainModifiers: false,
+    activeEntityModCounts: [],
+    scratchMultBp: [],
+    statBindings: new Map(),
+    factionModifiersSnapshotCache: new Map(),
+    factionUnlocksSnapshotCache: new Map(),
   };
 
   // Kernel contract components always exist, and the kernel's own rejection
   // event is pre-registered so command validation can emit it before any
   // module declares emits.
-  for (const ref of [Faction, InWorld, UnderConstruction]) {
+  for (const ref of [Faction, InWorld, UnderConstruction, SubjectTags]) {
     ensureComponent(internals, ref);
     internals.componentOwners.set(ref, 'kernel');
   }
   internals.emitDefs.set(COMMAND_REJECTED.type, COMMAND_REJECTED);
+  rebuildActiveDomainStatMask(internals);
   return internals;
 }
 
@@ -348,14 +411,7 @@ export function layerKey(ref: GridLayerRef, faction: number | undefined): string
 }
 
 export function isAlive(i: SimInternals, id: number): boolean {
-  const index = i.entityIndex;
-  const denseIndex = index.sparse[id];
-  return (
-    denseIndex !== undefined &&
-    denseIndex < index.aliveCount &&
-    index.dense[denseIndex] === id &&
-    !i.cancelledSpawns.has(id)
-  );
+  return isAliveEntity(i, id);
 }
 
 export function resolve(i: SimInternals, handle: EntityHandle): EntityId | null {

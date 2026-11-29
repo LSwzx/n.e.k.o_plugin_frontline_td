@@ -5,12 +5,12 @@
 import { describe, expect, it } from 'vitest';
 import { loadContent } from '../../../content/index';
 import type { ResolvedStructure } from '../../../content/index';
-import type { Serializable } from '../../../core/index';
+import type { FactionModifierInput, Serializable } from '../../../core/index';
 import { toFactionId } from '../../../core/index';
 import type { SimConfig, SimModule, SpawnInit } from '../../../kernel/index';
 import { Faction, InWorld, createSimulation, restoreSimulation } from '../../../kernel/index';
 import { moverComponents } from '../../movement/sim/index';
-import { CaptureCompleted, CapturePointsChannel } from '../protocol';
+import { CaptureCompleted, CapturePointsChannel, CaptureSpeed } from '../protocol';
 import type { CapturePoints } from '../protocol';
 import { Capture } from './components';
 import { createCaptureModule } from './module';
@@ -64,10 +64,21 @@ function spawnAll(inits: SpawnInit[]): SimModule {
   };
 }
 
-function makeConfig(): SimConfig {
+function makeConfig(
+  modifiersByFaction?: Readonly<Record<number, readonly FactionModifierInput[]>>,
+): SimConfig {
   return {
     seed: 11,
-    factions: [{ id: F1 }, { id: F2 }],
+    factions: [
+      {
+        id: F1,
+        ...(modifiersByFaction?.[1] !== undefined ? { modifiers: modifiersByFaction[1] } : {}),
+      },
+      {
+        id: F2,
+        ...(modifiersByFaction?.[2] !== undefined ? { modifiers: modifiersByFaction[2] } : {}),
+      },
+    ],
     relations: [{ a: F1, b: F2, relation: 'hostile' }],
     grid: { width: 40, height: 40 },
     rngStreams: [],
@@ -77,8 +88,11 @@ function makeConfig(): SimConfig {
 
 // Fresh module instances per sim: module closures are single-install
 // and must not be shared between the live and restored simulation.
-function makeSim(inits: SpawnInit[]) {
-  const config = makeConfig();
+function makeSim(
+  inits: SpawnInit[],
+  modifiersByFaction?: Readonly<Record<number, readonly FactionModifierInput[]>>,
+) {
+  const config = makeConfig(modifiersByFaction);
   return { config, sim: createSimulation(config, [createCaptureModule(DB), spawnAll(inits)]) };
 }
 
@@ -222,5 +236,104 @@ describe('capture tug-of-war', () => {
     }
     expect(simB.hash()).toBe(simA.hash());
     expect(captureRows(simB).progressBp[0]).toBe(captureRows(simA).progressBp[0]);
+  });
+
+  it('scales capture speed per faction via CaptureSpeed without altering empty decay', () => {
+    // +100% CaptureSpeed doubles single-unit capture rate (2626/tick) -> ~half the ticks.
+    const { sim } = makeSim([ruinInit(), moverInit(1, 11.5, 11.5)], {
+      1: [{ stat: CaptureSpeed.id, op: 'rate_bp', value: 10000, source: 'test:fast_cap' }],
+    });
+    let completedAt = -1;
+    for (let t = 0; t < CAPTURE.ticks && completedAt < 0; t++) {
+      sim.step();
+      if (completedTicks(sim) > 0) {
+        completedAt = sim.tick;
+      }
+    }
+    expect(completedAt).toBeGreaterThan(0);
+    expect(completedAt).toBeLessThanOrEqual(Math.ceil(CAPTURE.ticks / 2) + 2);
+  });
+
+  it('breaks equal-count tug ties when one faction has higher CaptureSpeed', () => {
+    // 1 F1 unit (+50% CaptureSpeed) vs 1 F2 unit (baseline) -> F1 leads and advances.
+    const { sim } = makeSim([ruinInit(), moverInit(1, 10.5, 11.5), moverInit(2, 12.5, 11.5)], {
+      1: [{ stat: CaptureSpeed.id, op: 'rate_bp', value: 5000, source: 'test:cap_bonus' }],
+    });
+    for (let t = 0; t < 20; t++) {
+      sim.step();
+    }
+    const rows = captureRows(sim);
+    expect(rows.owner[0]).toBe(1);
+    expect(rows.leader[0]).toBe(1);
+    expect(rows.contested[0]).toBe(0);
+    expect(rows.progressBp[0]).toBeGreaterThan(0);
+  });
+
+  it('stalls capture without decaying when CaptureSpeed is 0', () => {
+    const progress0 = Math.floor(TOTAL / 4);
+    const { sim } = makeSim(
+      [ruinInit({ owner: 1, progress: progress0 }), moverInit(1, 11.5, 11.5)],
+      {
+        1: [{ stat: CaptureSpeed.id, op: 'rate_bp', value: -10000, source: 'test:halt_cap' }],
+      },
+    );
+    for (let t = 0; t < 20; t++) {
+      sim.step();
+    }
+    const rows = captureRows(sim);
+    expect(rows.progressBp[0]).toBe(Math.min(10000, Math.floor((progress0 * 10000) / TOTAL)));
+  });
+
+  it('CaptureSpeed modifiers survive save/restore with identical hashes', () => {
+    const mods = {
+      1: [{ stat: CaptureSpeed.id, op: 'rate_bp' as const, value: 5000, source: 'test:parity' }],
+    };
+    const { config, sim: simA } = makeSim([ruinInit(), moverInit(1, 11.5, 11.5)], mods);
+    let save: Serializable | null = null;
+    for (let t = 0; t < 80; t++) {
+      simA.step();
+      if (t === 40) {
+        save = simA.serialize();
+      }
+    }
+    const simB = restoreSimulation(config, [createCaptureModule(DB), spawnAll([])], save ?? {});
+    while (simB.tick < simA.tick) {
+      simB.step();
+    }
+    expect(simB.hash()).toBe(simA.hash());
+  });
+
+  it('matches outpost SubjectTags on CaptureSpeed while ignoring non-matching tags', () => {
+    // 1 F1 unit (+100% CaptureSpeed tagged with 'frontline_td:outpost') vs
+    // 1 F2 unit (+200% CaptureSpeed tagged with non-matching 'frontline_td:turret'):
+    // only F1's outpost-tagged modifier applies, so F1 wins the tie.
+    const { sim } = makeSim([ruinInit(), moverInit(1, 10.5, 11.5), moverInit(2, 12.5, 11.5)], {
+      1: [
+        {
+          stat: CaptureSpeed.id,
+          op: 'rate_bp',
+          value: 10000,
+          source: 'test:outpost_cap',
+          tags: ['frontline_td:outpost'],
+        },
+      ],
+      2: [
+        {
+          stat: CaptureSpeed.id,
+          op: 'rate_bp',
+          value: 20000,
+          source: 'test:turret_cap',
+          tags: ['frontline_td:turret'],
+        },
+      ],
+    });
+    for (let t = 0; t < 20; t++) {
+      sim.step();
+    }
+    const rows = captureRows(sim);
+    expect(rows.owner[0]).toBe(1);
+    expect(rows.leader[0]).toBe(1);
+    expect(rows.contested[0]).toBe(0);
+    expect(rows.progressBp[0]).toBeGreaterThan(0);
   });
 });

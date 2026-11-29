@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { toFactionId, toTick } from '../core/index';
+import { FactionModifiersChannel, FactionUnlocksChannel, toFactionId, toTick } from '../core/index';
 import type { Snapshot } from '../core/index';
 import type { MainToWorker, MatchSetup, RuntimeStats, WorkerToMain } from '../protocol/index';
 import type { CaptureSpec } from './capture-mode';
@@ -74,6 +74,42 @@ describe('createSimClient', () => {
     const layers = client.snapshots().latest?.layers ?? {};
     expect(layers['a']).toEqual(new Uint8Array([9]));
     expect(layers['b']).toEqual(new Int32Array([5]));
+  });
+
+  it('carries omitted channels forward with preserved referential identity and clears on restart', () => {
+    const worker = fakeWorker();
+    const client = createSimClient(worker);
+    const mods1 = { epoch: 1, byFaction: {} };
+    const unlocks1 = { epoch: 1, unlocks: ['frontline_td:u.a'] };
+    worker.emit({
+      kind: 'snapshot',
+      snapshot: {
+        ...snapshot(1, {}),
+        channels: { [FactionModifiersChannel.id]: mods1, [FactionUnlocksChannel.id]: unlocks1 },
+      },
+    });
+
+    // Tick 2 omits both unchanged channels -> preserved by reference (===).
+    worker.emit({ kind: 'snapshot', snapshot: snapshot(2, {}) });
+    const latest2 = client.snapshots().latest;
+    expect(latest2?.channels[FactionModifiersChannel.id]).toBe(mods1);
+    expect(latest2?.channels[FactionUnlocksChannel.id]).toBe(unlocks1);
+
+    // Tick 3 updates only FactionModifiersChannel -> updated ref while unlocks keeps === identity.
+    const mods2 = { epoch: 2, byFaction: {} };
+    worker.emit({
+      kind: 'snapshot',
+      snapshot: { ...snapshot(3, {}), channels: { [FactionModifiersChannel.id]: mods2 } },
+    });
+    const latest3 = client.snapshots().latest;
+    expect(latest3?.channels[FactionModifiersChannel.id]).toBe(mods2);
+    expect(latest3?.channels[FactionUnlocksChannel.id]).toBe(unlocks1);
+
+    // Restart clears carried channels.
+    client.restart({ mapId: 'frontline_td:valley', seed: 1 } as MatchSetup);
+    expect(client.snapshots().latest).toBeNull();
+    worker.emit({ kind: 'snapshot', snapshot: snapshot(1, {}) });
+    expect(client.snapshots().latest?.channels).toEqual({});
   });
 
   it('routes stats into the runtime store', () => {

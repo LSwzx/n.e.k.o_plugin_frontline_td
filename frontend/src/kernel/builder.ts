@@ -7,13 +7,30 @@ import type {
   Serializable,
   SnapshotChannelDef,
 } from '../core/index';
-import { parseContentId } from '../core/index';
-import { ensureComponent, ensureLayer } from './internals';
+import { FactionModifiersChannel, FactionUnlocksChannel, parseContentId } from '../core/index';
+import { Faction, InWorld, SubjectTags } from './contracts';
+import { CARRY_IN_DOMAIN_ID, ensureComponent, ensureLayer } from './internals';
 import type { ChannelState, SimInternals } from './internals';
 import type { GridLayerRef, GridLayerWriter } from './layers';
 import { phaseIndex } from './phases';
 import type { ComponentRef, ComponentWriter, FieldMap } from './components';
-import type { CommandHandler, EffectHandler, SimBuilder, SystemContext, SystemSpec } from './types';
+import type { StatRef } from './stats';
+import type {
+  CommandHandler,
+  EffectHandler,
+  ModifierDomainWriter,
+  SimBuilder,
+  SystemContext,
+  SystemSpec,
+  UnlockDomainWriter,
+} from './types';
+
+const RESERVED_SNAPSHOT_CHANNELS = new Set([FactionModifiersChannel.id, FactionUnlocksChannel.id]);
+const KERNEL_IMMUTABLE_COMPONENTS: ReadonlySet<ComponentRef> = new Set([
+  Faction,
+  InWorld,
+  SubjectTags,
+]);
 
 function requireRegistryKey(id: string, what: string): void {
   if (parseContentId(id) === null) {
@@ -70,6 +87,11 @@ export function createBuilder(i: SimInternals, moduleId: string): SimBuilder {
     },
 
     claimWriter<F extends FieldMap>(ref: ComponentRef<F>): ComponentWriter<F> {
+      if (KERNEL_IMMUTABLE_COMPONENTS.has(ref)) {
+        throw new Error(
+          `component '${ref.id}' is kernel-immutable; '${moduleId}' cannot claim writer`,
+        );
+      }
       const existing = i.writers.get(ref);
       if (existing !== undefined) {
         throw new Error(
@@ -107,6 +129,40 @@ export function createBuilder(i: SimInternals, moduleId: string): SimBuilder {
       ensureLayer(i, ref);
       const writer: GridLayerWriter = { layer: ref, ownerId: moduleId };
       i.issuedLayerWriters.add(writer);
+      return writer;
+    },
+
+    claimModifierDomain(id: string): ModifierDomainWriter {
+      requireRegistryKey(id, 'modifier domain');
+      if (id === CARRY_IN_DOMAIN_ID) {
+        throw new Error(`modifier domain '${id}' is kernel-reserved`);
+      }
+      const existing = i.modifierDomainOwners.get(id);
+      if (existing !== undefined) {
+        throw new Error(
+          `modifier domain '${id}' already has writer '${existing}'; '${moduleId}' cannot also claim it`,
+        );
+      }
+      i.modifierDomainOwners.set(id, moduleId);
+      const writer: ModifierDomainWriter = { id, ownerId: moduleId };
+      i.issuedModifierDomains.add(writer);
+      return writer;
+    },
+
+    claimUnlockDomain(id: string): UnlockDomainWriter {
+      requireRegistryKey(id, 'unlock domain');
+      if (id === CARRY_IN_DOMAIN_ID) {
+        throw new Error(`unlock domain '${id}' is kernel-reserved`);
+      }
+      const existing = i.unlockDomainOwners.get(id);
+      if (existing !== undefined) {
+        throw new Error(
+          `unlock domain '${id}' already has writer '${existing}'; '${moduleId}' cannot also claim it`,
+        );
+      }
+      i.unlockDomainOwners.set(id, moduleId);
+      const writer: UnlockDomainWriter = { id, ownerId: moduleId };
+      i.issuedUnlockDomains.add(writer);
       return writer;
     },
 
@@ -188,6 +244,9 @@ export function createBuilder(i: SimInternals, moduleId: string): SimBuilder {
       build: (ctx: SystemContext, observer: FactionId) => T,
     ): void {
       requireRegistryKey(def.id, 'snapshot channel');
+      if (RESERVED_SNAPSHOT_CHANNELS.has(def.id)) {
+        throw new Error(`snapshot channel '${def.id}' is kernel-reserved`);
+      }
       if (i.snapshotChannels.has(def.id)) {
         throw new Error(`duplicate snapshot channel '${def.id}'`);
       }
@@ -204,6 +263,16 @@ export function createBuilder(i: SimInternals, moduleId: string): SimBuilder {
 
     onStart(fn: (ctx: SystemContext) => void): void {
       i.onStartHooks.push({ moduleId, fn });
+    },
+
+    onAfterStructural(fn: (ctx: SystemContext) => void): void {
+      i.afterStructuralHooks.push({ moduleId, fn });
+    },
+
+    bindStat(stat: StatRef, applicability: (ctx: SystemContext, id: EntityId) => boolean): void {
+      const list = i.statBindings.get(stat.id) ?? [];
+      list.push(applicability);
+      i.statBindings.set(stat.id, list);
     },
 
     inspector(

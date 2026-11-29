@@ -1,12 +1,14 @@
 // Pure demolition/cancellation rules: footprint centering, salvage refund
 // calculation, and selection classification shared by sim and client UI.
 import type { ContentDb, ResolvedStructure } from '../../../content/index';
-import { floorDiv } from '../../../core/index';
+import { snapshotFactionStat, type Snapshot } from '../../../core/index';
 import {
+  BuildCost,
   STATE_BLUEPRINT,
   STATE_OPERATIONAL,
   STATE_SITE,
   STATE_WAITING,
+  SalvageRate,
   type ConstructionStructures,
   type RoadWorks,
 } from '../protocol';
@@ -23,11 +25,38 @@ export function centeredFootprint(
   };
 }
 
-// Refund slots for a demolished building: build cost x salvageBp.
-export function demolishRefund(kind: ResolvedStructure): { cargo: number; milli: number }[] {
+const BASIS_POINTS_ONE = 10000;
+const MAX_CARGO_MILLI = 2_000_000_000n;
+
+// Refund slots for a demolished building: build cost x paidCostBp x salvageBp
+// (scaled by SalvageRate and capped at maxPaid when snapshot is given).
+export function demolishRefund(
+  kind: ResolvedStructure,
+  snapshot?: Snapshot | null,
+  faction?: number,
+  paidCostBp?: number,
+): { cargo: number; milli: number }[] {
   const bp = kind.build?.salvageBp ?? 0;
+  const f = faction ?? snapshot?.observer;
+  const hasSnapshot = snapshot !== undefined && snapshot !== null && f !== undefined;
+  const costScaleBp =
+    paidCostBp !== undefined
+      ? paidCostBp
+      : hasSnapshot
+        ? snapshotFactionStat(snapshot, f, BuildCost, BASIS_POINTS_ONE, kind.tags)
+        : BASIS_POINTS_ONE;
   return (kind.build?.cost ?? [])
-    .map((c) => ({ cargo: c.cargo, milli: floorDiv(c.milli * bp, 10000) }))
+    .map((c) => {
+      const paidBig = (BigInt(c.milli) * BigInt(costScaleBp)) / 10000n;
+      const maxPaid = Number(
+        paidBig <= 0n ? 0n : paidBig >= MAX_CARGO_MILLI ? MAX_CARGO_MILLI : paidBig,
+      );
+      const baseSalvage = Number((BigInt(maxPaid) * BigInt(bp)) / 10000n);
+      const scaled = hasSnapshot
+        ? snapshotFactionStat(snapshot, f, SalvageRate, baseSalvage, kind.tags)
+        : baseSalvage;
+      return { cargo: c.cargo, milli: Math.min(scaled, maxPaid) };
+    })
     .filter((c) => c.milli > 0);
 }
 
@@ -46,6 +75,7 @@ export function classifyCancelSelection(
   roadWorks: RoadWorks | null,
   observer: number,
   targets: Iterable<number>,
+  snapshot?: Snapshot | null,
 ): CancelClassification {
   const roadSegments = new Set<number>();
   if (roadWorks !== null) {
@@ -97,7 +127,8 @@ export function classifyCancelSelection(
     } else if (state === STATE_OPERATIONAL) {
       cancellable.push(h);
       operational.push(h);
-      for (const r of demolishRefund(kind)) {
+      const rowPaidBp = structures.paidCostBp[row] ?? BASIS_POINTS_ONE;
+      for (const r of demolishRefund(kind, snapshot, observer, rowPaidBp)) {
         refundByCargo.set(r.cargo, (refundByCargo.get(r.cargo) ?? 0) + r.milli);
       }
     }

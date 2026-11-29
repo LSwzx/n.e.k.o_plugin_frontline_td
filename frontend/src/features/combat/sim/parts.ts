@@ -20,9 +20,11 @@ function weaponInit(weapon: ResolvedWeapon): Record<string, number> {
   };
 }
 
+// Combat spawn-part factory for units (Health, Targetable, optional Weapon).
 export function unitParts(unit: ResolvedUnit): SpawnInit {
+  const hp = unit.hp * MILLI;
   const init: Part[] = [
-    [Health, { hp: unit.hp * MILLI, max: unit.hp * MILLI }],
+    [Health, { hp, max: hp, baseMax: hp }],
     [Targetable, { radius: unit.radius }],
   ];
   if (unit.weapon !== undefined) {
@@ -37,16 +39,17 @@ export function unitParts(unit: ResolvedUnit): SpawnInit {
 export function roadSegmentParts(desc: { hp: number }): SpawnInit {
   const hp = desc.hp * MILLI;
   return [
-    [Health, { hp, max: hp }],
+    [Health, { hp, max: hp, baseMax: hp }],
     [Targetable, { radius: 0.5 }],
   ];
 }
 
+// Combat spawn-part factory for structures (optional Health, Targetable, optional Weapon).
 export function structureParts(kind: ResolvedStructure): SpawnInit {
   const init: Part[] = [];
   if (kind.hp !== undefined) {
     const hp = kind.hp * MILLI;
-    init.push([Health, { hp, max: hp }]);
+    init.push([Health, { hp, max: hp, baseMax: hp }]);
   }
   init.push([Targetable, { radius: Math.max(kind.footprint.w, kind.footprint.h) / 2 }]);
   if (kind.weapon !== undefined) {

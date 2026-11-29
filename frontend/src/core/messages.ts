@@ -138,16 +138,20 @@ export type CommandRejectedPayload = {
   reason: string;
 };
 
+// One active modifier entry reported in Simulation.inspect.
+export interface InspectionModifierEntry {
+  stat: string;
+  source: string;
+  op: 'add' | 'rate_bp' | 'mult_bp';
+  value: number;
+  scope?: 'entity' | 'faction' | undefined;
+}
+
 // Read-only per-entity explanation produced by Simulation.inspect: the
 // entity's active modifiers plus every non-null module inspector section.
 export interface Inspection {
   handle: EntityHandle;
-  modifiers: {
-    stat: string;
-    source: string;
-    op: 'add' | 'mul_bp';
-    value: number;
-  }[];
+  modifiers: InspectionModifierEntry[];
   sections: Record<string, Serializable>;
 }
 

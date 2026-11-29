@@ -3,9 +3,15 @@
 // verbatim from client/inspect-subject.ts and the shell inspector.
 import { useTranslation } from 'react-i18next';
 import { localName, type ResolvedUnit } from '../../../content/index';
-import { readChannel, type Inspection } from '../../../core/index';
+import {
+  MILLI,
+  floorDiv,
+  readChannel,
+  snapshotFactionStat,
+  type Inspection,
+} from '../../../core/index';
 import type { CombatInspection } from '../../combat/protocol';
-import { COMBAT_INSPECTOR_ID } from '../../combat/protocol';
+import { COMBAT_INSPECTOR_ID, MaxHealth } from '../../combat/protocol';
 import { CombatSection } from '../../combat/ui/index';
 import { StructuresChannel } from '../../construction/protocol';
 import type { LogisticsInspection } from '../../logistics/protocol';
@@ -44,6 +50,7 @@ export interface OwnUnitView {
   faction: number;
   moving: boolean;
   hpBp: number;
+  maxHp: number;
   energyBp: number | null;
   unit: ResolvedUnit | null;
   combat: CombatInspection | null;
@@ -59,6 +66,7 @@ export interface HostileUnitView {
   faction: number;
   moving: boolean;
   hpBp: number;
+  maxHp: number;
   energyBp: number | null;
   unit: ResolvedUnit | null;
 }
@@ -160,6 +168,16 @@ const ownUnit = defineInspectorSubject({
     const hpBp = units.hpBp[i] ?? 0;
     const rawEnergy = units.energyBp[i] ?? 0xffff;
     const energyBp = rawEnergy === 0xffff ? null : rawEnergy;
+    const maxHp =
+      unit !== null
+        ? Math.max(
+            1,
+            floorDiv(
+              snapshotFactionStat(snapshot, faction, MaxHealth, unit.hp * MILLI, unit.tags),
+              MILLI,
+            ),
+          )
+        : 0;
 
     const matched = inspection;
     return {
@@ -169,6 +187,7 @@ const ownUnit = defineInspectorSubject({
       faction,
       moving,
       hpBp,
+      maxHp,
       energyBp,
       unit,
       combat: (matched?.sections[COMBAT_INSPECTOR_ID] as CombatInspection | undefined) ?? null,
@@ -199,7 +218,7 @@ const ownUnit = defineInspectorSubject({
           <MeterBar
             bp={view.hpBp}
             label={t('inspector.hp_label')}
-            valueText={hpValueText(view.hpBp, view.unit?.hp ?? 0)}
+            valueText={hpValueText(view.hpBp, view.maxHp)}
           />
         )}
         {!hasLogisticsEnergy && view.energyBp !== null && (
@@ -237,6 +256,16 @@ const hostileUnit = defineInspectorSubject({
     const hpBp = units.hpBp[i] ?? 0;
     const rawEnergy = units.energyBp[i] ?? 0xffff;
     const energyBp = rawEnergy === 0xffff ? null : rawEnergy;
+    const maxHp =
+      unit !== null
+        ? Math.max(
+            1,
+            floorDiv(
+              snapshotFactionStat(snapshot, faction, MaxHealth, unit.hp * MILLI, unit.tags),
+              MILLI,
+            ),
+          )
+        : 0;
 
     return {
       kind: 'hostile_unit',
@@ -245,6 +274,7 @@ const hostileUnit = defineInspectorSubject({
       faction,
       moving,
       hpBp,
+      maxHp,
       energyBp,
       unit,
     };
@@ -266,7 +296,7 @@ const hostileUnit = defineInspectorSubject({
           bp={view.hpBp}
           tone="danger"
           label={t('inspector.hp_label')}
-          valueText={hpValueText(view.hpBp, view.unit?.hp ?? 0)}
+          valueText={hpValueText(view.hpBp, view.maxHp)}
         />
         {view.energyBp !== null && (
           <MeterBar

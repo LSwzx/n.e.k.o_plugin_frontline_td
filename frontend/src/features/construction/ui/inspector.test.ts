@@ -1,8 +1,13 @@
 // Construction inspector subject tests (ADR 0062 step 3): re-homed
 // from client/inspect-subject.test.ts — own/hostile structure typed
 // sections, salvage and road segment resolution.
-import { describe, expect, it } from 'vitest';
+import { createElement, type ComponentType } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it, vi } from 'vitest';
 import {
+  FactionModifiersChannel,
+  MILLI,
+  floorDiv,
   packHandle,
   toFactionId,
   toTick,
@@ -10,13 +15,16 @@ import {
   type Snapshot,
 } from '../../../core/index';
 import { loadContent } from '../../../content/index';
+import { MaxHealth } from '../../combat/protocol';
 import { PRODUCTION_INSPECTOR_ID } from '../../production/protocol';
 import {
   CONSTRUCTION_INSPECTOR_ID,
+  ROAD_SEGMENT_TAGS,
   RoadWorksChannel,
   SalvageChannel,
   STATE_OPERATIONAL,
   STATE_SITE,
+  STATE_WAITING,
   StructuresChannel,
   type ConstructionSalvage,
   type ConstructionStructures,
@@ -29,6 +37,12 @@ import {
   type RoadSegmentView,
   type SalvageView,
 } from './inspector';
+
+vi.mock('react-i18next', () => ({
+  useTranslation: () => ({
+    t: (key: string) => key,
+  }),
+}));
 
 const db = loadContent();
 const map = db.maps.list[0];
@@ -74,6 +88,7 @@ describe('construction inspector subjects', () => {
       state: Uint8Array.from([STATE_SITE, STATE_OPERATIONAL]),
       progressBp: Uint16Array.from([4000, 10000]),
       hpBp: Uint16Array.from([10000, 8000]),
+      paidCostBp: Uint32Array.from([10000, 10000]),
     };
     const snap = makeSnapshot({ [StructuresChannel.id]: structures });
     const insp: Inspection = {
@@ -137,6 +152,7 @@ describe('construction inspector subjects', () => {
       stateName: 'operational',
       progressBp: 10000,
       hpBp: 8000,
+      maxHp: TURRET.hp ?? 0,
       structure: TURRET,
     });
   });
@@ -187,6 +203,8 @@ describe('construction inspector subjects', () => {
       hasInspection: false,
     });
 
+    const baseSegmentHp =
+      db.logistics.roadLevels.find((l) => l.segmentHp !== undefined)?.segmentHp ?? 0;
     expect(
       def('road_segment').resolve({
         db,
@@ -204,10 +222,179 @@ describe('construction inspector subjects', () => {
       y: 24.5,
       progressBp: 7500,
       hpBp: 9000,
+      maxHp: baseSegmentHp,
       construction: null,
       logistics: null,
       combat: null,
+      modifiers: [],
       hasInspection: false,
     });
+  });
+
+  it('scales fallback/hostile maxHp via MaxHealth, renders road modifiers, and formats waiting === locked', () => {
+    const structures: ConstructionStructures = {
+      handles: Float64Array.from([100, 101]),
+      kind: Uint16Array.from([DEPOT.index, TURRET.index]),
+      x: Uint16Array.from([10, 20]),
+      y: Uint16Array.from([10, 20]),
+      faction: Uint16Array.from([OBSERVER, ENEMY]),
+      state: Uint8Array.from([STATE_WAITING, STATE_OPERATIONAL]),
+      progressBp: Uint16Array.from([0, 10000]),
+      hpBp: Uint16Array.from([10000, 5000]),
+      paidCostBp: Uint32Array.from([10000, 10000]),
+    };
+    const roadWorks: RoadWorks = {
+      segments: {
+        handles: Float64Array.from([500]),
+        x: Float32Array.from([22.5]),
+        y: Float32Array.from([24.5]),
+        progressBp: Uint16Array.from([5000]),
+        hpBp: Uint16Array.from([5000]),
+      },
+      projects: {
+        offsets: Uint32Array.from([0]),
+        cells: Uint32Array.from([]),
+        built: Uint16Array.from([]),
+        level: Uint8Array.from([]),
+      },
+    };
+    const snap = makeSnapshot({
+      [StructuresChannel.id]: structures,
+      [RoadWorksChannel.id]: roadWorks,
+      [FactionModifiersChannel.id]: {
+        epoch: 1,
+        byFaction: {
+          [OBSERVER]: [
+            {
+              domain: 'test',
+              stat: MaxHealth.id,
+              op: 'rate_bp',
+              value: 5000,
+              source: 'test.hp_boost',
+              tags: [ROAD_SEGMENT_TAGS[0]],
+              visibility: 'faction',
+            },
+            {
+              domain: 'test',
+              stat: MaxHealth.id,
+              op: 'rate_bp',
+              value: 10000,
+              source: 'test.depot_hp',
+              tags: [DEPOT.id],
+              visibility: 'faction',
+            },
+          ],
+          [ENEMY]: [
+            {
+              domain: 'test',
+              stat: MaxHealth.id,
+              op: 'rate_bp',
+              value: 10000,
+              source: 'test.enemy_hp',
+              tags: [TURRET.id],
+              visibility: 'all',
+            },
+          ],
+        },
+      },
+    });
+
+    const lockedBpView = def('own_structure').resolve({
+      db,
+      map,
+      snapshot: snap,
+      isHostile,
+      subject: { kind: 'own_structure', handle: 100 },
+      selected: new Set([100]),
+      inspection: {
+        handle: packHandle(100, 0),
+        modifiers: [],
+        sections: {
+          [CONSTRUCTION_INSPECTOR_ID]: {
+            state: 'waiting',
+            kind: DEPOT.id,
+            x: 10,
+            y: 10,
+            progress: 0,
+            total: 0,
+            progressBp: 0,
+            waiting: 'locked',
+          },
+        },
+      },
+    }) as OwnStructureView;
+    expect(lockedBpView.maxHp).toBe(Math.max(1, floorDiv((DEPOT.hp ?? 0) * 20000, 10000)));
+
+    const dummyCtx = {
+      db,
+      actions: {
+        isPinned: false,
+        canActivate: false,
+        canDemolish: false,
+        hasConfirm: false,
+        onActivate: () => undefined,
+        onDemolish: () => undefined,
+        onConfirmDemolish: () => undefined,
+      },
+    };
+    const OwnStructViewComp = def('own_structure').View as ComponentType<{
+      readonly view: OwnStructureView;
+      readonly ctx: typeof dummyCtx;
+    }>;
+    const ownHtml = renderToStaticMarkup(
+      createElement(OwnStructViewComp, { view: lockedBpView, ctx: dummyCtx }),
+    );
+    expect(ownHtml).toContain('inspector.waiting_locked');
+    expect(ownHtml).not.toContain('reason.locked');
+    expect(ownHtml).toContain(`${lockedBpView.maxHp}/${lockedBpView.maxHp}`);
+
+    const hostileView = def('hostile_structure').resolve({
+      db,
+      map,
+      snapshot: snap,
+      isHostile,
+      subject: { kind: 'hostile_structure', handle: 101 },
+      selected: new Set(),
+      inspection: null,
+    }) as HostileStructureView;
+    expect(hostileView.maxHp).toBe((TURRET.hp ?? 0) * 2);
+
+    const baseSegmentHp =
+      db.logistics.roadLevels.find((l) => l.segmentHp !== undefined)?.segmentHp ?? 0;
+    const roadView = def('road_segment').resolve({
+      db,
+      map,
+      snapshot: snap,
+      isHostile,
+      subject: { kind: 'road_segment', handle: 500 },
+      selected: new Set(),
+      inspection: {
+        handle: packHandle(500, 0),
+        modifiers: [
+          {
+            stat: MaxHealth.id,
+            source: 'frontline_td:tech.reinforced_roads',
+            op: 'rate_bp',
+            value: 5000,
+            scope: 'faction',
+          },
+        ],
+        sections: {},
+      },
+    }) as RoadSegmentView;
+    expect(roadView.maxHp).toBe(
+      Math.max(1, floorDiv(baseSegmentHp * 15000 * MILLI, 10000 * MILLI)),
+    );
+
+    const RoadViewComp = def('road_segment').View as ComponentType<{
+      readonly view: RoadSegmentView;
+      readonly ctx: typeof dummyCtx;
+    }>;
+    const roadHtml = renderToStaticMarkup(
+      createElement(RoadViewComp, { view: roadView, ctx: dummyCtx }),
+    );
+    expect(roadHtml).toContain('mod.reinforced_roads');
+    expect(roadHtml).toContain('+50%');
+    expect(roadHtml).toContain(`${Math.ceil(roadView.maxHp / 2)}/${roadView.maxHp}`);
   });
 });

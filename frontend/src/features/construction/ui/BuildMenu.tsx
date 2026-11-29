@@ -5,20 +5,98 @@ import { useEffect, useMemo, useState, type FunctionComponent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useIntentRouter, type IntentDispatch } from '../../../client/intent';
 import { useInteractionStore, type SecondaryTool } from '../../../client/interaction-store';
+import type { SimClient, SnapshotPair } from '../../../client/sim-client';
+import { useSnapshotValue } from '../../../client/use-snapshot';
 import { localName, type ContentDb } from '../../../content/index';
-import { TICKS_PER_SECOND } from '../../../core/index';
+import {
+  FactionModifiersChannel,
+  FactionUnlocksChannel,
+  MILLI,
+  TICKS_PER_SECOND,
+  floorDiv,
+  isContentUnlocked,
+  readChannel,
+  snapshotFactionStat,
+  type FactionModifiersSnapshot,
+  type FactionUnlocksSnapshot,
+  type Snapshot,
+} from '../../../core/index';
 import type { HudPanelProps } from '../../../ui/hud-panels';
 import { ActionButton, SegmentedTabs, TacticalPanel, cx } from '../../../ui/kit/index';
 import { BUILD_CATEGORIES, type BuildCategory } from '../content';
+import { BuildCost, BuildSpeed } from '../protocol';
 import styles from './BuildMenu.module.css';
 
 export type ThumbnailRenderer = (db: ContentDb) => ReadonlyMap<string, string>;
 
 type CategoryFilter = 'all' | BuildCategory;
 
+interface BuildMenuSnapshotSlice {
+  readonly snapshot: Snapshot | null;
+  readonly observer: number;
+  readonly modifiers: FactionModifiersSnapshot | null;
+  readonly unlocks: FactionUnlocksSnapshot | null;
+  readonly modifiersEpoch: number;
+  readonly unlocksEpoch: number;
+}
+
+const EMPTY_SNAPSHOT_PAIR: SnapshotPair = {
+  previous: null,
+  latest: null,
+  receivedAt: 0,
+  intervalMs: 0,
+};
+
+const NOOP_CLIENT = {
+  snapshots: () => EMPTY_SNAPSHOT_PAIR,
+  subscribe: () => () => undefined,
+} as unknown as SimClient;
+
+export function selectBuildMenuSnapshot(pair: SnapshotPair): BuildMenuSnapshotSlice {
+  const snapshot = pair.latest;
+  if (snapshot === null) {
+    return {
+      snapshot: null,
+      observer: 0,
+      modifiers: null,
+      unlocks: null,
+      modifiersEpoch: 0,
+      unlocksEpoch: 0,
+    };
+  }
+  const modifiers = readChannel(snapshot, FactionModifiersChannel);
+  const unlocks = readChannel(snapshot, FactionUnlocksChannel);
+  return {
+    snapshot,
+    observer: snapshot.observer,
+    modifiers,
+    unlocks,
+    modifiersEpoch: modifiers?.epoch ?? 0,
+    unlocksEpoch: unlocks?.epoch ?? 0,
+  };
+}
+
+export function sameBuildMenuSnapshot(
+  a: BuildMenuSnapshotSlice,
+  b: BuildMenuSnapshotSlice,
+): boolean {
+  return (
+    a.observer === b.observer &&
+    a.modifiers === b.modifiers &&
+    a.unlocks === b.unlocks &&
+    a.modifiersEpoch === b.modifiersEpoch &&
+    a.unlocksEpoch === b.unlocksEpoch &&
+    (a.snapshot === null) === (b.snapshot === null)
+  );
+}
+
 function formatBuildSeconds(ticks: number): string {
   const sec = ticks / TICKS_PER_SECOND;
   return Number.isInteger(sec) ? String(sec) : sec.toFixed(1);
+}
+
+function formatCargoUnits(milli: number): string {
+  return milli % MILLI === 0 ? String(milli / MILLI) : String(Number((milli / MILLI).toFixed(2)));
 }
 
 // Defers thumbnail offscreen rendering to a macrotask so entering build
@@ -49,6 +127,7 @@ export interface BuildMenuViewProps {
   readonly tool: SecondaryTool;
   readonly thumbs: ReadonlyMap<string, string> | null;
   readonly dispatch: IntentDispatch;
+  readonly snapshot?: Snapshot | null;
 }
 
 export function BuildMenuView({
@@ -58,6 +137,7 @@ export function BuildMenuView({
   tool,
   thumbs,
   dispatch,
+  snapshot = null,
 }: BuildMenuViewProps) {
   const { t } = useTranslation();
 
@@ -72,8 +152,12 @@ export function BuildMenuView({
     [t],
   );
 
+  const observer = snapshot?.observer ?? 0;
   const buildables = db.structures.list.filter(
-    (s) => s.build !== undefined && (category === 'all' || s.build.category === category),
+    (s) =>
+      s.build !== undefined &&
+      isContentUnlocked(snapshot, s.requiresUnlock) &&
+      (category === 'all' || s.build.category === category),
   );
   const demolishing = tool.kind === 'demolish';
 
@@ -107,13 +191,24 @@ export function BuildMenuView({
           if (build === undefined) {
             return null;
           }
+          const costBp = snapshotFactionStat(snapshot, observer, BuildCost, 10000, kind.tags);
           const cost = build.cost
             .map((c) => {
               const cargoId = db.cargos.byIndex(c.cargo)?.id ?? String(c.cargo);
               const cargoKey = localName(cargoId);
-              return `${Math.floor(c.milli / 1000)} ${t(`cargo.${cargoKey}`, { defaultValue: cargoKey })}`;
+              const scaledMilli = floorDiv(c.milli * costBp, 10000);
+              return `${formatCargoUnits(scaledMilli)} ${t(`cargo.${cargoKey}`, { defaultValue: cargoKey })}`;
             })
             .join(' · ');
+          const speedMilli = snapshotFactionStat(snapshot, observer, BuildSpeed, MILLI, kind.tags);
+          const timeText =
+            speedMilli <= 0
+              ? '—'
+              : t('build.time_sec', {
+                  s: formatBuildSeconds(
+                    Math.max(1, Math.ceil((build.timeTicks * MILLI) / speedMilli)),
+                  ),
+                });
           const selected = tool.kind === 'place' && tool.structureKindId === kind.id;
           return (
             <button
@@ -141,9 +236,7 @@ export function BuildMenuView({
               </div>
               <div className={styles['meta']}>
                 <span className={styles['cost']}>{cost}</span>
-                <span className={styles['time']}>
-                  {t('build.time_sec', { s: formatBuildSeconds(build.timeTicks) })}
-                </span>
+                <span className={styles['time']}>{timeText}</span>
               </div>
             </button>
           );
@@ -153,15 +246,44 @@ export function BuildMenuView({
   );
 }
 
+function BuildMenuConnected({
+  ctx,
+  thumbs,
+}: {
+  readonly ctx: HudPanelProps['ctx'];
+  readonly thumbs: ReadonlyMap<string, string> | null;
+}) {
+  const { db, client } = ctx;
+  const router = useIntentRouter();
+  const tool = useInteractionStore((s) => s.tool);
+  const [category, setCategory] = useState<CategoryFilter>('all');
+  const safeClient = (client as SimClient | undefined) ?? NOOP_CLIENT;
+  const { snapshot } = useSnapshotValue(
+    safeClient,
+    selectBuildMenuSnapshot,
+    sameBuildMenuSnapshot,
+    100,
+  );
+
+  return (
+    <BuildMenuView
+      db={db}
+      category={category}
+      onCategoryChange={setCategory}
+      tool={tool}
+      thumbs={thumbs}
+      dispatch={router.dispatch}
+      snapshot={snapshot}
+    />
+  );
+}
+
 export function createBuildMenuPanel(
   renderThumbnails?: ThumbnailRenderer,
 ): FunctionComponent<HudPanelProps> {
   return function BuildMenu({ ctx }: HudPanelProps) {
     const { db } = ctx;
-    const router = useIntentRouter();
     const mode = useInteractionStore((s) => s.mode);
-    const tool = useInteractionStore((s) => s.tool);
-    const [category, setCategory] = useState<CategoryFilter>('all');
 
     // Structure thumbnails render lazily on first entry into build mode
     // via the injected renderer (wired in app/hud-panels.tsx); ui/ never
@@ -185,15 +307,6 @@ export function createBuildMenuPanel(
       return null;
     }
 
-    return (
-      <BuildMenuView
-        db={db}
-        category={category}
-        onCategoryChange={setCategory}
-        tool={tool}
-        thumbs={thumbs}
-        dispatch={router.dispatch}
-      />
-    );
+    return <BuildMenuConnected ctx={ctx} thumbs={thumbs} />;
   };
 }

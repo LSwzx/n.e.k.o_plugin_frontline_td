@@ -84,6 +84,12 @@
   color: var(--text-primary);
 }
 
+.tagOk {
+  border-color: var(--semantic-ok-glow);
+  background: var(--semantic-ok-dim);
+  color: var(--semantic-ok);
+}
+
 .tagWarn {
   border-color: var(--semantic-warn-glow);
   background: var(--semantic-warn-dim);
@@ -120,6 +126,31 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+
+.modGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.modHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1);
+  font-size: var(--text-xs);
+}
+
+.modStatLabel {
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.modSummary {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
 }
 
 .actionsRow {

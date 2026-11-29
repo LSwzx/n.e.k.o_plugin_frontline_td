@@ -4,7 +4,7 @@
 // Every problem is collected and reported in ONE error; the db is returned
 // to the caller — module-level caching is not allowed.
 import type { ContentId } from '../core/index';
-import { MILLI, TICKS_PER_SECOND, floorDiv } from '../core/index';
+import { MILLI, TICKS_PER_SECOND, contentId, floorDiv, parseContentId } from '../core/index';
 import { s } from '../core/index';
 import type { AnySchema, Infer } from '../core/index';
 import { cargoSchema, logisticsConfigSchema } from '../features/logistics/content';
@@ -15,6 +15,7 @@ import { unitSchema } from '../features/units/content';
 import { DEFAULT_UNIT_VISION_CELLS } from '../features/vision/content';
 import { BASE_PACK_CONTENT } from './packs';
 import {
+  canonicalTags,
   createStoreResolver,
   resolveStructures,
   resolveWeapon,
@@ -63,6 +64,8 @@ export interface ResolvedUnit {
   visual: { shape: 'cylinder' | 'cone' | 'box' | 'sphere'; scale: number };
   // Sight radius in cells (M5 fog; default 6).
   vision: number;
+  readonly tags: readonly ContentId[];
+  readonly requiresUnlock?: ContentId;
 }
 
 interface ResolvedCargo {
@@ -116,6 +119,16 @@ export interface ContentDb {
 }
 
 const BASE_PACK_PREFIX = 'frontline_td:';
+const TAG_KIND_UNIT = contentId('frontline_td:kind.unit');
+const TAG_ROLE_COMBAT = contentId('frontline_td:role.combat');
+const TAG_ROLE_INTERCEPTOR = contentId('frontline_td:role.interceptor');
+
+// Local name of a content id ('pack:name' → 'name'); ids without a
+// namespace pass through unchanged. UI display only — never match
+// behaviour by local name.
+export function localName(id: string): string {
+  return id.split(':')[1] ?? id;
+}
 
 function makeRegistry<T extends { index: number; id: string }>(entries: readonly T[]): Registry<T> {
   const byId = new Map<string, T>();
@@ -325,6 +338,16 @@ export function loadContent(source: ContentSource = BASE_PACK_CONTENT): ContentD
     }
     const stores = resolveStores(`units: '${entry.id}'`, entry.stores);
     const weapon = resolveWeapon(`units: '${entry.id}'`, entry.weapon, cargoIndex, errors);
+    const tags = canonicalTags([
+      entry.id,
+      TAG_KIND_UNIT,
+      contentId(
+        `frontline_td:move.${parseContentId(entry.movementClass)?.name ?? entry.movementClass}`,
+      ),
+      ...(weapon !== undefined ? [TAG_ROLE_COMBAT] : []),
+      ...(entry.interceptor !== undefined ? [TAG_ROLE_INTERCEPTOR] : []),
+      ...(entry.tags ?? []),
+    ]);
     return {
       id: entry.id,
       index,
@@ -332,6 +355,8 @@ export function loadContent(source: ContentSource = BASE_PACK_CONTENT): ContentD
       radius: entry.radius,
       movementClass: movementClass ?? -1,
       hp: entry.hp,
+      tags,
+      ...(entry.requiresUnlock !== undefined ? { requiresUnlock: entry.requiresUnlock } : {}),
       ...(stores !== undefined ? { stores } : {}),
       ...(weapon !== undefined ? { weapon } : {}),
       ...(entry.interceptor !== undefined

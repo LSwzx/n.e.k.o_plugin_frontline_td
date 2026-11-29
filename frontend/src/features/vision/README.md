@@ -6,13 +6,14 @@
 过滤一律走注入的 `VisibilityQuery`，本模块不进入被过滤的功能模块。
 
 ## 公开接口
-- `content.ts`：单位与结构上的 `vision` 视野半径（格，默认 6 / 4）；
+- `content.ts`：单位与结构上的 `vision` 视野半径（格）；
   `visionLandmark` 把结构在首个视野 tick 种入所有阵营的记忆
   （outpost、hive）。
-- `protocol.ts`：`VISION_STATE_LAYER_ID`（`frontline_td:vision.state`
-  按阵营分层）与 `VisionMemoryChannel`（`frontline_td:vision.memory`：
-  记住的非己方结构，6 列：handles、kind、x、y、faction、state——
-  废墟 faction 记 0；不含 structures 通道的 progressBp/hpBp）。
+- `protocol.ts`：`VisionRange`（`log` 对数响应曲线，ADR 0067）；
+  `VISION_STATE_LAYER_ID`（`frontline_td:vision.state` 按阵营分层）与
+  `VisionMemoryChannel`（`frontline_td:vision.memory`：记住的非己方结构，
+  6 列：handles、kind、x、y、faction、state——废墟 faction 记 0；
+  不含 structures 通道的 progressBp/hpBp）。
 - `sim/index.ts`：`createVisionModule` 返回 `{ module, api: VisionApi }`
   （`visible`/`visibleRect`，全知阵营恒真）；`VisionLayer` 为独立
   `defineGridLayer` 导出；`unitVisionParts`/`structureVisionParts`
@@ -40,8 +41,9 @@
   `MatchSetup.factions[i].vision`（如 `omniscient`，导演阵营用）。
 
 ## 不变量
-- 按固定重算周期在 `capture_fog` 阶段刷新：先把上次当前可见格降级为
-  已探索记忆格，再按活跃视野源盖出整数圆盘可见域；视野源位置优先取
+- 按固定重算周期在 `capture_fog` 阶段无缓存全量刷新：先把上次当前可见格降级为
+  已探索记忆格，再按活跃视野源（基础半径 `> 0` 时经 `ctx.stat(VisionRange,
+  id, baseRadius)` 计算，0 保持不看）盖出整数圆盘可见域；视野源位置优先取
   `Position` 快照坐标，缺 `Position` 时回退到 `Vision` 烘入坐标。
 - 首个视野 tick 将带 `visionLandmark` 的结构（outpost / hive）在
   未目击前即种入各阵营 `vision.memory`；当被记忆占地重新进入当前
@@ -63,4 +65,6 @@
   [ADR 0062](../../../../docs/adr/0062-client-contribution-registry.md)
   （客户端贡献点注册）、
   [ADR 0063](../../../../docs/adr/0063-field-visual-pipeline-hud-and-camera-evolution.md)
-  （Linear 迷雾管线与镜头演进）。
+  （Linear 迷雾管线与镜头演进）、
+  [ADR 0067](../../../../docs/adr/0067-global-stat-curves-modifier-and-unlock-domains.md)
+  （`VisionRange` 对数响应曲线）。

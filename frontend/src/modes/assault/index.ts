@@ -15,6 +15,7 @@ import type { VictoryOptions } from './victory';
 import { createVictoryModule } from './victory';
 import { createAssaultProbesModule } from './probes';
 
+// Mode-wiring context passed to assaultModules by src/app/.
 export interface AssaultModeContext {
   db: ContentDb;
   map: ResolvedMap;
@@ -22,6 +23,7 @@ export interface AssaultModeContext {
   logistics: LogisticsModule;
 }
 
+// Create the assault mode sim modules (victory checks and match probes).
 export function assaultModules(ctx: AssaultModeContext, options: VictoryOptions = {}): SimModule[] {
   return [
     createVictoryModule(options),
@@ -29,6 +31,7 @@ export function assaultModules(ctx: AssaultModeContext, options: VictoryOptions 
   ];
 }
 
+// Create the deterministic assault AI director controller for `faction`.
 export function assaultDirector(
   faction: FactionId,
   ctx: { db: ContentDb; map: ResolvedMap; hostile: ReadonlySet<number> },
@@ -41,9 +44,12 @@ export function assaultDirector(
   });
 }
 
+// Predicate checking whether the assault match has ended in `snapshot`.
 export function assaultEnded(snapshot: Snapshot): boolean {
   return (readChannel(snapshot, AssaultChannel)?.ended ?? 0) === 1;
 }
 
+// Re-export assault mode identifier, default match setup, and snapshot channel.
 export { ASSAULT_MODE_ID, defaultSetup, AssaultChannel };
+// Re-export assault match state type.
 export type { AssaultState };

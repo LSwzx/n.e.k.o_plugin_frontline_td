@@ -58,6 +58,7 @@ describe('construction minimap structures', () => {
       state: Uint8Array.from([STATE_OPERATIONAL, STATE_BLUEPRINT, STATE_OPERATIONAL, STATE_RUIN]),
       progressBp: Uint16Array.from([10000, 0, 10000, 0]),
       hpBp: Uint16Array.from([10000, 10000, 8000, 0]),
+      paidCostBp: Uint32Array.from([10000, 0, 10000, 0]),
     };
     const snap = makeSnapshot({ [StructuresChannel.id]: structures });
     const marks = constructionMinimapMarks[0]?.collect({
