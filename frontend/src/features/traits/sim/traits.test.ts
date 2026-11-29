@@ -59,19 +59,55 @@ describe('traits module', () => {
     vi.restoreAllMocks();
   });
 
-  it('offers 3..6 distinct traits when an opposing faction asks', () => {
+  it('offers exactly three distinct traits when an opposing faction asks', () => {
     const { sim } = build();
     offer(sim);
     const state = traitsOf(sim.snapshot(player));
     expect(state?.pending).not.toBeNull();
     const pending = state?.pending ?? [];
-    expect(pending.length).toBeGreaterThanOrEqual(3);
-    expect(pending.length).toBeLessThanOrEqual(6);
-    expect(new Set(pending).size).toBe(pending.length);
+    expect(pending).toHaveLength(3);
+    expect(new Set(pending).size).toBe(3);
     for (const index of pending) {
       expect(db.traits.byIndex(index)).toBeDefined();
     }
     expect(state?.offersLeft).toBe(11);
+  });
+
+  it('never repeats the previous offer', () => {
+    const { sim } = build();
+    offer(sim);
+    const first = [...(traitsOf(sim.snapshot(player))?.pending ?? [])];
+    send(sim, player, ChooseTraitsCommand.type, { picks: [] });
+    offer(sim);
+    const second = [...(traitsOf(sim.snapshot(player))?.pending ?? [])];
+    expect(second).toHaveLength(3);
+    const identical =
+      first.length === second.length && first.every((value) => second.includes(value));
+    expect(identical).toBe(false);
+  });
+
+  it('stacks difficulty and grants when traits are taken on later layers', () => {
+    const { sim } = build();
+    offer(sim);
+    const pickA = (traitsOf(sim.snapshot(player))?.pending ?? [])[0];
+    send(sim, player, ChooseTraitsCommand.type, { picks: [pickA] });
+    const afterFirst = traitsOf(sim.snapshot(player));
+    const firstTrait = db.traits.byIndex(pickA ?? -1);
+
+    offer(sim);
+    const pickB = (traitsOf(sim.snapshot(player))?.pending ?? [])[0];
+    send(sim, player, ChooseTraitsCommand.type, { picks: [pickB] });
+    const afterSecond = traitsOf(sim.snapshot(player));
+    const secondTrait = db.traits.byIndex(pickB ?? -1);
+
+    // Net difficulty is cumulative, not replaced.
+    expect(afterSecond?.netBp).toBe(
+      (afterFirst?.netBp ?? 0) + (secondTrait?.difficulty ?? 0) * 3000,
+    );
+    expect(afterSecond?.grantedMilli).toBeGreaterThan(afterFirst?.grantedMilli ?? 0);
+    expect(afterSecond?.chosen).toHaveLength(2);
+    expect((afterSecond?.chosen ?? []).slice(0, 1)).toEqual([pickA]);
+    expect(firstTrait).toBeDefined();
   });
 
   it('rejects an offer from the faction that would answer it', () => {

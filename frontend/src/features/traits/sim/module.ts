@@ -5,7 +5,7 @@
 // load() so a mid-match restore keeps the same offers and the same difficulty.
 import type { ContentDb } from '../../../content/index';
 import { rngNextIntBelow } from '../../../core/index';
-import type { FactionId } from '../../../core/index';
+import type { FactionId, RngState } from '../../../core/index';
 import type { SimModule } from '../../../kernel/index';
 import type { LogisticsModule } from '../../logistics/sim/index';
 import {
@@ -23,15 +23,18 @@ export const TRAITS_RNG_ID = 'frontline_td:traits.offers';
 // One offer per layer the director opens; the cap only guards degenerate
 // modes that never advance a layer.
 const MAX_TRAIT_OFFERS = 12;
-// Offer size: 3..6 distinct traits.
-const OFFER_MIN = 3;
-const OFFER_SPAN = 4;
+// Every layer offers exactly this many distinct traits.
+const OFFER_COUNT = 3;
+// Re-roll attempts so two consecutive layers never show the same triplet.
+const OFFER_RESHUFFLE_TRIES = 8;
 // Ceiling on the accumulated wave-cap delta so early picks cannot make later
 // waves unbounded.
 const MAX_CAP_DELTA = 12;
 
 interface FactionTraits {
   pending: number[] | null;
+  // The previous offer's traits, so the next one can differ.
+  lastOffers: number[] | null;
   chosen: number[];
   netBp: number;
   grantedMilli: number;
@@ -43,6 +46,7 @@ interface FactionTraits {
 function freshTraits(): FactionTraits {
   return {
     pending: null,
+    lastOffers: null,
     chosen: [],
     netBp: 0,
     grantedMilli: 0,
@@ -50,6 +54,25 @@ function freshTraits(): FactionTraits {
     waveCapDelta: 0,
     breatherBp: 10_000,
   };
+}
+
+// Draws `count` distinct indices without mutating the pool: a rejected
+// re-roll has to start from the same set of candidates.
+function drawDistinct(rng: RngState, pool: readonly number[], count: number): number[] {
+  const left = [...pool];
+  const out: number[] = [];
+  for (let i = 0; i < count; i += 1) {
+    const at = rngNextIntBelow(rng, left.length);
+    const picked = left.splice(at, 1)[0];
+    if (picked !== undefined) {
+      out.push(picked);
+    }
+  }
+  return out;
+}
+
+function sameSet(a: readonly number[], b: readonly number[]): boolean {
+  return a.length === b.length && a.every((value) => b.includes(value));
 }
 
 interface TraitsOptions {
@@ -89,6 +112,7 @@ export function createTraitsModule(options: TraitsOptions): SimModule {
             .map(([faction, st]) => ({
               faction,
               pending: st.pending === null ? null : [...st.pending],
+              lastOffers: st.lastOffers === null ? null : [...st.lastOffers],
               chosen: [...st.chosen],
               netBp: st.netBp,
               grantedMilli: st.grantedMilli,
@@ -102,6 +126,7 @@ export function createTraitsModule(options: TraitsOptions): SimModule {
             const entry = raw as FactionTraits & { faction: number };
             states.set(entry.faction, {
               pending: entry.pending === null ? null : [...entry.pending],
+              lastOffers: entry.lastOffers == null ? null : [...entry.lastOffers],
               chosen: [...entry.chosen],
               netBp: entry.netBp,
               grantedMilli: entry.grantedMilli,
@@ -139,16 +164,18 @@ export function createTraitsModule(options: TraitsOptions): SimModule {
             return;
           }
           const rng = ctx.rng(TRAITS_RNG_ID);
-          const count = Math.min(OFFER_MIN + rngNextIntBelow(rng, OFFER_SPAN), pool.length);
-          const offers: number[] = [];
-          for (let i = 0; i < count; i += 1) {
-            const at = rngNextIntBelow(rng, pool.length);
-            const picked = pool.splice(at, 1)[0];
-            if (picked !== undefined) {
-              offers.push(picked);
+          const count = Math.min(OFFER_COUNT, pool.length);
+          // Draw a fresh triplet; re-roll while it matches the previous layer
+          // so consecutive choices never read as the same decision twice.
+          let offers: number[] = [];
+          for (let attempt = 0; attempt < OFFER_RESHUFFLE_TRIES; attempt += 1) {
+            offers = drawDistinct(rng, pool, count);
+            if (st.lastOffers === null || !sameSet(offers, st.lastOffers)) {
+              break;
             }
           }
           st.pending = offers;
+          st.lastOffers = [...offers];
           st.offersUsed += 1;
           ctx.emit(TraitsOffered, { faction: target, offers: [...offers] });
         },

@@ -31,6 +31,12 @@
   color: var(--text-muted);
 }
 
+.paused {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--semantic-warn-text);
+}
+
 .list {
   display: flex;
   flex-direction: column;

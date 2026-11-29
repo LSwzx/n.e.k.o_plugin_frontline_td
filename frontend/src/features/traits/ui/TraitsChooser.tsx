@@ -1,8 +1,10 @@
 // Trait chooser (ADR 0066, bottomCenter): renders the pending offer the
 // director opened at the start of a layer. Reads TraitsChannel through
 // useSnapshotValue; answers with ChooseTraitsCommand (empty picks = decline).
+import { useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { SnapshotPair } from '../../../client/sim-client';
+import { useRuntimeStore } from '../../../client/runtime-store';
 import { useSnapshotValue } from '../../../client/use-snapshot';
 import { localName, type ContentDb, type ResolvedTrait } from '../../../content/index';
 import { readChannel } from '../../../core/index';
@@ -51,11 +53,56 @@ function traitFor(db: ContentDb, index: number): ResolvedTrait | undefined {
 export function TraitsChooser({ ctx }: HudPanelProps) {
   const { t } = useTranslation();
   const offer = useSnapshotValue(ctx.client, selectTraitOffer, sameTraitOffer, 100);
+  const hasOffer = offer !== null;
+  const paused = useRuntimeStore((s) => s.stats?.paused);
+  // Choosing must not cost game time: a pending offer freezes the clock and
+  // the answer restarts it. The command is submitted while paused and lands on
+  // the first tick after the resume, so the answer itself has to do the resume
+  // — waiting for `pending` to clear would deadlock (nothing ticks while
+  // paused). Pausing is client-side only, so it never touches sim determinism.
+  const pauseHandled = useRef(false);
+  const pausedByOffer = useRef(false);
+  const sawPaused = useRef(false);
+  useEffect(() => {
+    if (!hasOffer) {
+      pauseHandled.current = false;
+      pausedByOffer.current = false;
+      sawPaused.current = false;
+      return;
+    }
+    if (pauseHandled.current) {
+      return;
+    }
+    // Once per offer, and only if the clock is running. `stats` lags the
+    // worker, so this decides the first pause; the resume below never reads it.
+    pauseHandled.current = true;
+    if (paused === false) {
+      ctx.client.togglePause();
+      pausedByOffer.current = true;
+    }
+  }, [hasOffer, paused, ctx.client]);
+  useEffect(() => {
+    // Someone resumed the match themselves (Space) while the offer is up:
+    // drop ownership so answering does not pause it again.
+    if (!hasOffer) {
+      return;
+    }
+    if (paused === true) {
+      sawPaused.current = true;
+    } else if (paused === false && sawPaused.current) {
+      sawPaused.current = false;
+      pausedByOffer.current = false;
+    }
+  }, [paused, hasOffer]);
   if (offer === null) {
     return null;
   }
   const answer = (picks: readonly number[]): void => {
     ctx.client.submit({ type: ChooseTraitsCommand.type, payload: { picks: [...picks] } });
+    if (pausedByOffer.current) {
+      pausedByOffer.current = false;
+      ctx.client.togglePause();
+    }
   };
   const netPercent = Math.floor(offer.netBp / 100);
   return (
@@ -69,6 +116,7 @@ export function TraitsChooser({ ctx }: HudPanelProps) {
           <div className={styles['hint']}>
             {t('traits.hint', { net: netPercent, left: offer.offersLeft })}
           </div>
+          <div className={styles['paused']}>{t('traits.paused')}</div>
           <ul className={styles['list']}>
             {offer.offers.map((index) => {
               const trait = traitFor(ctx.db, index);

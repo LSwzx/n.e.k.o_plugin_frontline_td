@@ -357,6 +357,7 @@
   "traits": {
     "title": "Traits",
     "hint": "Net difficulty {{net}} · {{left}} offers left this match",
+    "paused": "Time is paused — the match resumes when you answer",
     "take": "Take it",
     "skip": "Decline",
     "effect": "+{{grant}} material · wave cap +{{cap}} · breather {{breather}}% · +{{points}} difficulty",

@@ -357,6 +357,7 @@
   "traits": {
     "title": "词条",
     "hint": "净难度 {{net}} · 本局剩余 {{left}} 次",
+    "paused": "时间已暂停，作答后继续",
     "take": "取用",
     "skip": "放弃",
     "effect": "立即 +{{grant}} 材料 · 单波上限 +{{cap}} · 间歇时长 {{breather}}% · 难度 +{{points}}",
