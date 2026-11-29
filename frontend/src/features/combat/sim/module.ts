@@ -10,7 +10,7 @@ import { CARGO_SLOTS, CargoStore, sget } from '../../logistics/sim/index';
 import { Position } from '../../movement/sim/index';
 import { COMBAT_INSPECTOR_ID, CombatDied, CombatShot, DamageIntent } from '../protocol';
 import type { CombatInspection, DamagePayload } from '../protocol';
-import { FREE_COST_CARGO, Health, Targetable, Weapon } from './components';
+import { FREE_COST_CARGO, FireRate, Health, Targetable, Weapon } from './components';
 
 // Uniform bucket-grid cell size for target lookups (cells).
 const BUCKET = 4;
@@ -199,6 +199,11 @@ export function createCombatModule(): CombatModule {
             if ((wp.readyAt[id] ?? 0) > ctx.tick) {
               continue;
             }
+            const fireRateBp = Math.floor(ctx.stat(FireRate, id as EntityId, 10000));
+            if (fireRateBp <= 0) {
+              weapons.target[id] = 0;
+              continue;
+            }
             const shooterFaction = (fac.id[id] ?? 0) as FactionId;
             const range = wp.range[id] ?? 0;
             const inRange = (t: number): boolean =>
@@ -270,7 +275,10 @@ export function createCombatModule(): CombatModule {
               x1: pos.x[target] ?? 0,
               y1: pos.y[target] ?? 0,
             });
-            weapons.readyAt[id] = ctx.tick + (wp.cooldown[id] ?? 1);
+            const baseCd = wp.cooldown[id] ?? 1;
+            const effectiveCd =
+              baseCd <= 0 ? 0 : Math.max(1, -floorDiv(-(baseCd * 10000), fireRateBp));
+            weapons.readyAt[id] = ctx.tick + effectiveCd;
           }
         },
       });

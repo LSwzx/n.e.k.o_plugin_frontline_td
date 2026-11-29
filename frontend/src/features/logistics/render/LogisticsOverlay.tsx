@@ -38,6 +38,7 @@ import { renderNowMs } from '../../../client/capture-mode';
 const ATTACH_MATERIAL = 'material';
 
 const LINK_SAT_COLOR = new THREE.Color(VISUAL.markers.danger);
+const LINK_WARN_COLOR = new THREE.Color(VISUAL.markers.warn);
 const MAX_LINK_VERTS = 8192;
 const RING_CAP = 64;
 const RING_SEGMENTS = 48;
@@ -104,10 +105,20 @@ function updateLinks(
     for (let i = 0; i < links.a.length && verts < MAX_LINK_VERTS - 2; i++) {
       const flow = Math.min(1, (smoothed.bp[i] ?? 0) / 20000);
       const sat = (links.outSat[i] ?? 0) !== 0 || (links.inSat[i] ?? 0) !== 0;
-      scratchColor
-        .copy(sat ? LINK_SAT_COLOR : linkColor)
-        .multiplyScalar(0.3 + flow * 0.7)
-        .multiplyScalar(1.4);
+      const inter = links.intercept[i] ?? 0;
+      if (inter > 0) {
+        const interFrac = Math.min(1, inter / 10000);
+        scratchColor
+          .copy(sat || inter >= 10000 ? LINK_SAT_COLOR : LINK_WARN_COLOR)
+          .lerp(LINK_SAT_COLOR, interFrac)
+          .multiplyScalar(0.3 + Math.max(flow, 0.6 + 0.4 * interFrac) * 0.7)
+          .multiplyScalar(1.4);
+      } else {
+        scratchColor
+          .copy(sat ? LINK_SAT_COLOR : linkColor)
+          .multiplyScalar(0.3 + flow * 0.7)
+          .multiplyScalar(1.4);
+      }
       const from = links.pathOffsets[i] ?? 0;
       const to = links.pathOffsets[i + 1] ?? 0;
       for (let c = from; c + 1 < to && verts < MAX_LINK_VERTS - 2; c++) {

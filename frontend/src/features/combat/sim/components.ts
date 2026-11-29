@@ -1,7 +1,10 @@
 // Combat components: Health (milli hp), Targetable (hit radius for range
 // checks) and Weapon (an instant-delivery emitter; target stores the last
-// acquired target handle, 0 = none, costCargo 0xFFFF = free).
-import { defineComponent } from '../../../kernel/index';
+// acquired target handle, 0 = none, costCargo 0xFFFF = free), plus FireRate
+// stat for modifier-driven cooldown scaling (ADR 0013 / ADR 0031).
+import { defineComponent, defineStat } from '../../../kernel/index';
+
+export const FireRate = defineStat('frontline_td:combat.fire_rate');
 
 export const Health = defineComponent('frontline_td:combat.health', {
   hp: 'i32',

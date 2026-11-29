@@ -83,10 +83,12 @@ describe('INSPECTOR_SUBJECTS', () => {
           class: 'reserve',
           export: true,
           site: false,
+          fromReserve: false,
           unmet: 'none',
         },
       ],
       bottleneck: 0,
+      bottleneckAt: null,
       attachedNode: null,
       node: null,
     };

@@ -10,7 +10,7 @@ import { createSimulation } from '../../../kernel/index';
 import type { SimConfig, SimModule, SpawnInit } from '../../../kernel/index';
 import { createCombatModule, unitParts as combatUnitParts } from '../../combat/sim/index';
 import { structureParts as combatStructureParts } from '../../combat/sim/index';
-import { Health } from '../../combat/sim/index';
+import { Health, Weapon } from '../../combat/sim/index';
 import { createConstructionModule, Structure } from '../../construction/sim/index';
 import {
   createLogisticsModule,
@@ -139,7 +139,10 @@ export function world(opts: Opts): World {
     pathing.api.invalidateCells(cells);
   });
   const movement = createMovementModule(terrain.api, pathing.api);
-  const logistics = createLogisticsModule(DB, terrain.api, { starts: opts.starts ?? [] });
+  const logistics = createLogisticsModule(DB, terrain.api, {
+    starts: opts.starts ?? [],
+    hasWeapon: (ctx, id) => ctx.has(Weapon, id),
+  });
   terrain.api.onBlockedChange((cells, blocked) => {
     logistics.blockersChanged(cells, blocked);
   });

@@ -87,6 +87,7 @@ interface ResolvedLogisticsConfig {
   vehicleTravelPerCycle: number;
   lowThresholdBp: number;
   lowSpeedBp: number;
+  emptySpeedBp: number;
   hpBandsBp: readonly { aboveBp: number; factorBp: number }[];
   roadLevels: readonly ResolvedRoadLevel[];
   // Cells per road project segment.
@@ -258,6 +259,7 @@ export function loadContent(source: ContentSource = BASE_PACK_CONTENT): ContentD
         vehicle: { load: 1, speed: 1 },
         lowThresholdBp: 0,
         lowSpeedBp: 0,
+        emptySpeedBp: 0,
         hpBandsBp: [],
         roadLevels: [{ multiplierBp: 10000 }],
         segmentCells: 8,
@@ -305,6 +307,7 @@ export function loadContent(source: ContentSource = BASE_PACK_CONTENT): ContentD
     ),
     lowThresholdBp: config.lowThresholdBp,
     lowSpeedBp: config.lowSpeedBp,
+    emptySpeedBp: config.emptySpeedBp,
     hpBandsBp: config.hpBandsBp,
     roadLevels,
     segmentCells: config.segmentCells,

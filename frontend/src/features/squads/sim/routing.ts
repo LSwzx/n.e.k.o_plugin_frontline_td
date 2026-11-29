@@ -63,26 +63,42 @@ export function traceRoute(
   }
 }
 
-// Nearest own-faction covered cell within the search radius (spiral),
-// or null when none — used for the resupply retreat point.
+// Nearest own-faction passable & live-supply covered cell within the search
+// radius (spiral), falling back to plain passable coverage and then any
+// covered cell before returning null — used for the resupply retreat point.
 export function nearestCovered(
   ctx: SystemContext,
   deps: SquadsDeps,
   faction: FactionId,
   cx: number,
   cy: number,
+  moveCls?: number,
 ): { x: number; y: number } | null {
   const ix = Math.floor(cx);
   const iy = Math.floor(cy);
+  let walkableCovered: { x: number; y: number } | null = null;
+  let anyCovered: { x: number; y: number } | null = null;
   for (const [dx, dy] of spiralOffsets(ix, iy, deps.terrain.width, deps.terrain.height)) {
     if (Math.max(Math.abs(dx), Math.abs(dy)) > RESUPPLY_SEARCH_RADIUS) {
       break;
     }
-    if (deps.logistics.covered(ctx, faction, ix + dx + 0.5, iy + dy + 0.5)) {
-      return { x: ix + dx + 0.5, y: iy + dy + 0.5 };
+    const gx = ix + dx;
+    const gy = iy + dy;
+    const px = gx + 0.5;
+    const py = gy + 0.5;
+    if (!deps.logistics.covered(ctx, faction, px, py)) {
+      continue;
+    }
+    anyCovered ??= { x: px, y: py };
+    if (moveCls !== undefined && !deps.terrain.passable(gx, gy, moveCls)) {
+      continue;
+    }
+    walkableCovered ??= { x: px, y: py };
+    if (deps.logistics.resupplyCovered(ctx, faction, px, py)) {
+      return { x: px, y: py };
     }
   }
-  return null;
+  return walkableCovered ?? anyCovered;
 }
 
 // Fixed neighbour expansion order (cardinals first, then diagonals) —

@@ -134,8 +134,10 @@ interface InspectSection {
     class: string;
     unmet: string;
     export: boolean;
+    fromReserve: boolean;
   }[];
   bottleneck: number;
+  bottleneckAt: { x: number; y: number } | null;
   attachedNode: number | null;
 }
 

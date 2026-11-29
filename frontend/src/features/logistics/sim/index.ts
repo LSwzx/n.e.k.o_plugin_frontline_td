@@ -12,4 +12,5 @@ export {
   EnergyLowModifier,
   Interceptor,
   LogisticsNode,
+  PowerOutModifier,
 } from './components';

@@ -186,7 +186,8 @@
     "road_segment": "道路施工段",
     "capture_progress": "占领进度 {{pct}}%",
     "node_summary": "节点 连接 {{connect}} · 服务 {{service}} · 车辆 {{vehicles}}",
-    "warehouse_tag": "仓库"
+    "warehouse_tag": "仓库",
+    "bottleneck_at": "瓶颈 ({{x}}, {{y}})"
   },
   "surface": {
     "ground": "平地",
@@ -249,6 +250,7 @@
     "no_stock": "仓库缺货",
     "disconnected": "未接入物流网络",
     "no_capacity": "链路运力不足",
+    "intercepted": "线路遭到拦截",
     "units_in_way": "有单位挡路",
     "invalid_target": "目标不可通行",
     "no_units": "没有可指挥的单位",
@@ -265,6 +267,7 @@
     "no_stock": "生产或调运更多货物",
     "disconnected": "放置节点把它接入网络",
     "no_capacity": "升级链路或另建一条路线",
+    "intercepted": "清理线路走廊上的突袭单位",
     "units_in_way": "把单位移开"
   },
   "state": {
@@ -289,7 +292,8 @@
   },
   "mod": {
     "energy_low": "能量不足",
-    "energy_empty": "能量耗尽"
+    "energy_empty": "能量耗尽",
+    "power_out": "断电停火"
   },
   "stock": {
     "per_sec": "/秒",
@@ -306,7 +310,8 @@
     "ammo": "弹药 {{count}}",
     "production": "生产",
     "next_unit": "下一台 {{name}}",
-    "export": "外运"
+    "export": "外运",
+    "reserve_fed": "储备直供"
   },
   "squad": {
     "disband": "解散小队",

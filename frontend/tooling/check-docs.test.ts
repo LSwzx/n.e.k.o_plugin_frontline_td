@@ -39,46 +39,50 @@ describe('checkDocs', () => {
     expect(checkDocs(root)).toEqual([]);
   });
 
-  it('flags a markdown file outside the whitelist (including docs/guides)', () => {
+  it('flags a markdown file outside the whitelist (including docs/guides and arbitrary docs/design)', () => {
     stage('NOTES.md', '# notes\n');
     stage('docs/guides/guide.md', '# guide\n');
+    stage('docs/design/arbitrary-proposal.md', '# proposal\n');
     const errors = checkDocs(root).join('\n');
     expect(errors).toMatch('NOTES.md: markdown file outside the whitelist');
     expect(errors).toMatch('docs/guides/guide.md: markdown file outside the whitelist');
+    expect(errors).toMatch(
+      'docs/design/arbitrary-proposal.md: markdown file outside the whitelist',
+    );
   });
 
   it('flags a broken relative link', () => {
-    stage('docs/design/x.md', '[missing](./nope.md)\n');
+    stage('docs/design/architecture.md', '[missing](./nope.md)\n');
     expect(checkDocs(root).join('\n')).toMatch('broken link');
   });
 
   it('accepts existing links, anchors, directory links and external links', () => {
     stage(
-      'docs/design/x.md',
-      '## s\n\n[ok](./y.md) [anchor](#s) [dir](../../docs/adr/) [web](https://a.b/c) [mail](mailto:a@b.c)\n',
+      'docs/design/architecture.md',
+      '## s\n\n[ok](./game_design.md) [anchor](#s) [dir](../../docs/adr/) [web](https://a.b/c) [mail](mailto:a@b.c)\n',
     );
-    stage('docs/design/y.md', '# y\n');
+    stage('docs/design/game_design.md', '# y\n');
     stage('docs/adr/0001-a.md', '# 0001\n');
     expect(checkDocs(root)).toEqual([]);
   });
 
   it('validates same-file and cross-file heading anchors and rejects directory fragments', () => {
     stage(
-      'docs/design/x.md',
+      'docs/design/architecture.md',
       [
         '## s',
         '## s',
         '[ok1](#s) [ok2](#s-1) [bad-self](#missing)',
-        '[cross-ok](./y.md#1-visualsilhouette--visualglyph-内容字段)',
-        '[cross-bad](./y.md#nope)',
+        '[cross-ok](./game_design.md#1-visualsilhouette--visualglyph-内容字段)',
+        '[cross-bad](./game_design.md#nope)',
         '[dir-frag](../../docs/adr/#s)',
       ].join('\n'),
     );
-    stage('docs/design/y.md', '### 1. `visual.silhouette` / `visual.glyph` 内容字段\n');
+    stage('docs/design/game_design.md', '### 1. `visual.silhouette` / `visual.glyph` 内容字段\n');
     stage('docs/adr/0001-a.md', '# 0001\n');
     const errors = checkDocs(root).join('\n');
     expect(errors).toMatch('#missing');
-    expect(errors).toMatch('./y.md#nope');
+    expect(errors).toMatch('./game_design.md#nope');
     expect(errors).toMatch('../../docs/adr/#s');
     expect(errors).not.toMatch('#s-1');
     expect(errors).not.toMatch('#1-visualsilhouette');
@@ -88,7 +92,7 @@ describe('checkDocs', () => {
     const outside = path.join(path.dirname(root), 'outside-secret.md');
     writeFileSync(outside, '# outside\n');
     try {
-      stage('docs/design/x.md', '[escape](../../../outside-secret.md)\n');
+      stage('docs/design/architecture.md', '[escape](../../../outside-secret.md)\n');
       expect(checkDocs(root).join('\n')).toMatch('broken link');
     } finally {
       rmSync(outside, { force: true });
@@ -97,7 +101,7 @@ describe('checkDocs', () => {
 
   it('ignores links and headings inside fenced code blocks and inline code', () => {
     stage(
-      'docs/design/x.md',
+      'docs/design/architecture.md',
       [
         '## real',
         '',

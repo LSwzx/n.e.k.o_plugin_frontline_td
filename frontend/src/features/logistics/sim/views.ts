@@ -1,11 +1,19 @@
 // Read-only views: the per-entity inspector section and the per-faction
 // logistics network snapshot channel.
-import type { EntityId, Serializable } from '../../../core/index';
+import type { EntityHandle, EntityId, Serializable } from '../../../core/index';
 import type { SystemContext } from '../../../kernel/index';
 import { Faction } from '../../../kernel/index';
 import { Position } from '../../movement/sim/index';
 import type { LogisticsInspection, LogisticsNetwork, LogisticsSlotInspection } from '../protocol';
-import { CARGO_CLASSES, CARGO_RESERVE, SLOT_EXPORT, SLOT_SITE, UNMET_REASONS } from '../protocol';
+import {
+  CARGO_CLASSES,
+  CARGO_RESERVE,
+  SLOT_EXPORT,
+  SLOT_FROM_RESERVE,
+  SLOT_SITE,
+  UNMET_REASONS,
+} from '../protocol';
+import { candidateAttaches, nodeCanSupplyEnergy } from './cascade';
 import { CARGO_SLOTS, CargoStore, EMPTY_CARGO, LogisticsNode } from './components';
 import type { LogisticsEnv } from './env';
 import { sget } from './slots';
@@ -27,9 +35,13 @@ export function inspectLogistics(
   const topo = env.topos.get(faction);
   let attached: number | null = null;
   if (topo !== undefined && hasStore && ctx.has(Position, id)) {
-    const a = env.attachOf(ctx, topo, id, pos.x[id] ?? 0, pos.y[id] ?? 0);
-    if (a !== null) {
-      attached = Number(ctx.handleOf(topo.nodes[a.node]?.id as EntityId) ?? 0);
+    const candidates = candidateAttaches(env, ctx, topo, id, pos.x[id] ?? 0, pos.y[id] ?? 0);
+    const live =
+      candidates.find((a) => (topo.warehouseReachable[a.node] ?? 0) === 1) ??
+      candidates.find((a) => nodeCanSupplyEnergy(env, ctx, topo, a.node, a.lastMile)) ??
+      candidates[0];
+    if (live !== undefined) {
+      attached = Number(ctx.handleOf(topo.nodes[live.node]?.id as EntityId) ?? 0);
     }
   }
   const slots: LogisticsSlotInspection[] = [];
@@ -47,14 +59,27 @@ export function inspectLogistics(
         class: CARGO_CLASSES[sget(store, 'cls', i, id)] ?? 'lifeline',
         export: (flags & SLOT_EXPORT) !== 0,
         site: (flags & SLOT_SITE) !== 0,
+        fromReserve: (flags & SLOT_FROM_RESERVE) !== 0,
         unmet: UNMET_REASONS[sget(store, 'unmet', i, id)] ?? 'none',
       });
+    }
+  }
+  const bottleneck = store.bottleneck[id] ?? 0;
+  let bottleneckAt: { x: number; y: number } | null = null;
+  if (bottleneck !== 0) {
+    const bId = ctx.resolve(bottleneck as EntityHandle);
+    if (bId !== null && ctx.has(Position, bId)) {
+      bottleneckAt = {
+        x: Math.floor(pos.x[bId] ?? 0),
+        y: Math.floor(pos.y[bId] ?? 0),
+      };
     }
   }
   const node = hasNode ? ctx.read(LogisticsNode) : null;
   return {
     slots,
-    bottleneck: store.bottleneck[id] ?? 0,
+    bottleneck,
+    bottleneckAt,
     attachedNode: attached,
     node:
       node === null

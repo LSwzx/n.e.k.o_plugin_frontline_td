@@ -8,7 +8,8 @@ import { restoreSimulation } from '../../../kernel/index';
 import type { SimModule } from '../../../kernel/index';
 import { SetPrioritiesCommand } from '../protocol';
 import { structureParts } from './parts';
-import { EnergyEmptyModifier, EnergyLowModifier } from './index';
+import { CARGO_PRODUCTION, CARGO_RESERVE, SLOT_EXPORT } from '../protocol';
+import { EnergyEmptyModifier, EnergyLowModifier, PowerOutModifier } from './index';
 import {
   CYCLE,
   DB,
@@ -110,13 +111,30 @@ describe('logistics state', () => {
       entities: [
         { parts: nodeParts(4, 4, WAREHOUSE) },
         { parts: moverParts(6, 6, storeInit([{ cargo: ENERGY, cap: 60000, amt: 0, cls: 0 }])) },
+        // Empty non-lifeline (reserve/production/export) energy stores must NEVER
+        // receive EnergyLow/Empty or PowerOut modifiers (structures.ts parity).
+        {
+          parts: nodeParts(
+            12,
+            6,
+            { connect: 200, service: 5, vehicles: 4 },
+            storeInit([
+              { cargo: ENERGY, cap: 100_000, amt: 0, cls: CARGO_RESERVE },
+              { cargo: ENERGY, cap: 50_000, amt: 0, cls: CARGO_PRODUCTION, flags: SLOT_EXPORT },
+            ]),
+          ),
+        },
       ],
     });
     run(w3.sim, CYCLE);
     out = w3.sim.inspect(F1, w3.handles[1] ?? (0 as EntityHandle));
-    const ids = out?.modifiers.map((m) => m.source) ?? [];
-    expect(ids).toContain(EnergyEmptyModifier.id);
-    expect(ids).not.toContain(EnergyLowModifier.id);
+    const emptyMod = out?.modifiers.find((m) => m.source === EnergyEmptyModifier.id);
+    expect(emptyMod?.value).toBe(DB.logistics.emptySpeedBp);
+    expect(emptyMod?.value).toBe(-9000);
+    expect(out?.modifiers.map((m) => m.source) ?? []).not.toContain(EnergyLowModifier.id);
+    expect(out?.modifiers.map((m) => m.source) ?? []).not.toContain(PowerOutModifier.id);
+    const depotOut = w3.sim.inspect(F1, w3.handles[2] ?? (0 as EntityHandle));
+    expect(depotOut?.modifiers ?? []).toHaveLength(0);
   });
 
   it('rejects invalid priority permutations without mutating', () => {

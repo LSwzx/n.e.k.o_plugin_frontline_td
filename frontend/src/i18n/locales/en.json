@@ -186,7 +186,8 @@
     "road_segment": "Road Segment",
     "capture_progress": "Capture {{pct}}%",
     "node_summary": "Node connect {{connect}} · service {{service}} · vehicles {{vehicles}}",
-    "warehouse_tag": "Warehouse"
+    "warehouse_tag": "Warehouse",
+    "bottleneck_at": "Bottleneck ({{x}}, {{y}})"
   },
   "surface": {
     "ground": "Ground",
@@ -249,6 +250,7 @@
     "no_stock": "warehouse out of stock",
     "disconnected": "not linked to the network",
     "no_capacity": "link capacity exhausted",
+    "intercepted": "corridor intercepted",
     "units_in_way": "units in the way",
     "invalid_target": "target is impassable",
     "no_units": "no controllable units",
@@ -265,6 +267,7 @@
     "no_stock": "produce or deliver more cargo",
     "disconnected": "place a node to link it",
     "no_capacity": "upgrade links or add another route",
+    "intercepted": "clear hostile raiders from the link corridor",
     "units_in_way": "move the units away"
   },
   "state": {
@@ -289,7 +292,8 @@
   },
   "mod": {
     "energy_low": "low energy",
-    "energy_empty": "out of energy"
+    "energy_empty": "out of energy",
+    "power_out": "power offline"
   },
   "stock": {
     "per_sec": "/s",
@@ -306,7 +310,8 @@
     "ammo": "ammo {{count}}",
     "production": "Production",
     "next_unit": "next {{name}}",
-    "export": "export"
+    "export": "export",
+    "reserve_fed": "reserve supply"
   },
   "squad": {
     "disband": "Disband squad",
