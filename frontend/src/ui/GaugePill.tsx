@@ -24,7 +24,7 @@ export function GaugePill({ client }: { client: SimClient }) {
 
   return (
     <div className={styles['root']} data-sim-tick={tick}>
-      <TacticalPanel tone="neutral" compact bodyClassName={styles['body']}>
+      <TacticalPanel tone="neutral" variant="capsule" bodyClassName={styles['body']}>
         <div className={styles['row']}>
           <div className={styles['clockPill']}>
             <span className={cx(styles['dot'], paused && styles['dotPaused'])} />

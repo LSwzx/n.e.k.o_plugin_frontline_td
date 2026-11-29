@@ -33,7 +33,7 @@ function ModeTabs() {
   const router = useIntentRouter();
   const primaryMode = useInteractionStore((s) => s.mode);
   return (
-    <TacticalPanel tone="mode" compact>
+    <TacticalPanel tone="mode" variant="frameless" compact>
       <SegmentedTabs
         size="sm"
         ariaLabel={t('hud.mode_switcher')}
@@ -146,7 +146,7 @@ function ToolBannerPanel() {
 
   if (demolishConfirm !== null) {
     return (
-      <TacticalPanel tone="danger" compact>
+      <TacticalPanel tone="danger" variant="capsule">
         <div className={styles['bannerRow']}>
           <span className={styles['bannerTextDanger']}>
             {t('hud.demolish_confirm_prompt', { count: demolishConfirm.targets.length })}
@@ -177,7 +177,7 @@ function ToolBannerPanel() {
     return null;
   }
   return (
-    <TacticalPanel tone="mode" compact>
+    <TacticalPanel tone="mode" variant="capsule">
       <div className={styles['bannerRow']}>
         <span className={styles['bannerTextInfo']}>{toolBannerText}</span>
         <ActionButton
@@ -203,7 +203,7 @@ function GhostWarnPanel() {
     return null;
   }
   return (
-    <TacticalPanel tone="warn" compact>
+    <TacticalPanel tone="warn" variant="capsule">
       <span className={styles['bannerTextWarn']}>
         {t(`reason.${ghost.code}`, { defaultValue: ghost.code })}
       </span>
@@ -215,7 +215,7 @@ function SelectionBadgePanel() {
   const { t } = useTranslation();
   const selected = useSelectionStore((s) => s.selected);
   return (
-    <TacticalPanel tone="mode" compact>
+    <TacticalPanel tone="mode" variant="capsule">
       <span className={styles['selectionBadge']}>
         {t('hud.selected', { count: selected.size })}
       </span>

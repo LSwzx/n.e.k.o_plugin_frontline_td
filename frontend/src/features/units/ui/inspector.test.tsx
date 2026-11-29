@@ -1,7 +1,9 @@
 // Units inspector subject tests (ADR 0062 step 3): re-homed from
 // client/inspect-subject.test.ts — multi-selection breakdown and
 // own/hostile unit resolution with typed inspection sections.
-import { describe, expect, it } from 'vitest';
+import type { ComponentType } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it, vi } from 'vitest';
 import {
   packHandle,
   toFactionId,
@@ -18,12 +20,15 @@ import {
 } from '../../construction/protocol';
 import { LOGISTICS_INSPECTOR_ID } from '../../logistics/protocol';
 import { DenseUnitsChannel, type DenseUnits } from '../protocol';
-import {
-  unitsInspectorSubjects,
-  type HostileUnitView,
-  type MultiOwnView,
-  type OwnUnitView,
-} from './inspector';
+import type { HostileUnitView, MultiOwnView, OwnUnitView } from './inspector';
+
+vi.mock('react-i18next', () => ({
+  useTranslation: () => ({
+    t: (key: string) => key,
+  }),
+}));
+
+const { unitsInspectorSubjects } = await import('./inspector');
 
 const db = loadContent();
 const map = db.maps.list[0];
@@ -205,5 +210,71 @@ describe('units inspector subjects', () => {
     });
     expect('combat' in hostileView).toBe(false);
     expect('modifiers' in hostileView).toBe(false);
+  });
+
+  it('suppresses the dense energy fallback bar once logistics exposes the energy cargo slot', () => {
+    const OwnUnitViewComponent = def('own_unit').View as ComponentType<{
+      readonly view: OwnUnitView;
+      readonly ctx: unknown;
+    }>;
+    const baseView: OwnUnitView = {
+      kind: 'own_unit',
+      handle: 1,
+      contentId: ROBOT.id,
+      faction: OBSERVER,
+      moving: false,
+      hpBp: 10000,
+      energyBp: 9900,
+      unit: ROBOT,
+      combat: { hp: 50_000, max: 50_000, readyIn: 0 },
+      logistics: null,
+      modifiers: [],
+      hasInspection: false,
+    };
+    const dummyCtx = {
+      db,
+      actions: {
+        canActivate: false,
+        canDemolish: false,
+        activate: () => undefined,
+        demolish: () => undefined,
+      },
+    };
+
+    const fallbackHtml = renderToStaticMarkup(
+      <OwnUnitViewComponent view={baseView} ctx={dummyCtx} />,
+    );
+    expect(fallbackHtml).toContain('inspector.energy_label');
+    expect(fallbackHtml).toContain('99%');
+
+    const withLogisticsView: OwnUnitView = {
+      ...baseView,
+      hasInspection: true,
+      logistics: {
+        slots: [
+          {
+            cargo: 'frontline_td:energy',
+            capacity: 60_000,
+            amount: 59_000,
+            class: 'lifeline',
+            export: false,
+            site: false,
+            fromReserve: false,
+            unmet: 'not_covered',
+          },
+        ],
+        bottleneck: 0,
+        bottleneckAt: null,
+        attachedNode: null,
+        node: null,
+      },
+    };
+    const logisticsHtml = renderToStaticMarkup(
+      <OwnUnitViewComponent view={withLogisticsView} ctx={dummyCtx} />,
+    );
+    expect(logisticsHtml).toContain('cargo.energy');
+    expect(logisticsHtml).toContain('59/60');
+    expect(logisticsHtml).not.toContain('inspector.energy_label');
+    expect(logisticsHtml).not.toContain('99%');
   });
 });

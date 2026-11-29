@@ -298,6 +298,81 @@ test('secondary tools, Esc and right-click exit hierarchy, K/? key guide rail, a
   const topLeft = page.locator('[data-hud-slot="topLeft"]');
   await page.keyboard.press('Backquote');
   await expect(topLeft).toContainText('运行遥测');
+  const debugCardMetrics = await topLeft
+    .locator('section', { hasText: '运行遥测' })
+    .first()
+    .evaluate((section) => {
+      const style = getComputedStyle(section);
+      const cardRect = section.getBoundingClientRect();
+      const headerLeft = section.querySelector('header > div');
+      const titleRect = headerLeft?.children[0]?.getBoundingClientRect();
+      const badgeRect = headerLeft?.children[1]?.getBoundingClientRect();
+      return {
+        borderRadiusPx: parseFloat(style.borderTopLeftRadius),
+        backgroundColor: style.backgroundColor,
+        borderTopStyle: style.borderTopStyle,
+        cardRect: {
+          left: cardRect.left,
+          top: cardRect.top,
+          right: cardRect.right,
+          bottom: cardRect.bottom,
+        },
+        titleRect: titleRect
+          ? {
+              left: titleRect.left,
+              top: titleRect.top,
+              right: titleRect.right,
+              bottom: titleRect.bottom,
+            }
+          : null,
+        badgeRect: badgeRect
+          ? {
+              left: badgeRect.left,
+              top: badgeRect.top,
+              right: badgeRect.right,
+              bottom: badgeRect.bottom,
+            }
+          : null,
+      };
+    });
+  expect(debugCardMetrics.borderRadiusPx).toBeLessThanOrEqual(16);
+  expect(debugCardMetrics.backgroundColor).not.toBe('rgba(0, 0, 0, 0)');
+  expect(debugCardMetrics.borderTopStyle).toBe('solid');
+  expect(debugCardMetrics.titleRect).not.toBeNull();
+  expect(debugCardMetrics.badgeRect).not.toBeNull();
+  if (debugCardMetrics.titleRect !== null && debugCardMetrics.badgeRect !== null) {
+    for (const r of [debugCardMetrics.titleRect, debugCardMetrics.badgeRect]) {
+      expect(r.left).toBeGreaterThanOrEqual(debugCardMetrics.cardRect.left + 4);
+      expect(r.right).toBeLessThanOrEqual(debugCardMetrics.cardRect.right - 4);
+      expect(r.top).toBeGreaterThanOrEqual(debugCardMetrics.cardRect.top + 2);
+      expect(r.bottom).toBeLessThanOrEqual(debugCardMetrics.cardRect.bottom - 4);
+    }
+  }
+  const debugSection = topLeft.locator('section', { hasText: '运行遥测' }).first();
+  const readLiveRenderCounts = () =>
+    debugSection.evaluate((section) => {
+      const readMetric = (label: string): number => {
+        for (const row of section.querySelectorAll('div')) {
+          if (row.children.length === 2 && row.children[0]?.textContent.trim() === label) {
+            return Number(row.children[1]?.textContent.trim() ?? '0');
+          }
+        }
+        return 0;
+      };
+      return {
+        drawCalls: readMetric('Draw calls'),
+        triangles: readMetric('三角形数'),
+      };
+    });
+  await expect
+    .poll(
+      async () => {
+        const c = await readLiveRenderCounts();
+        return Math.min(c.drawCalls, c.triangles);
+      },
+      { timeout: 3_000 },
+    )
+    .toBeGreaterThan(0);
   await page.keyboard.press('Backquote');
   await expect(topLeft).not.toContainText('运行遥测');
 
@@ -680,6 +755,33 @@ test.describe('en-US HUD layout', () => {
     await expect(middleLeft).toContainText('Logistics Mode (F3)');
 
     await assertHudBoundsAndNonOverlap(page, '800x600 [en-US] F3+road+inspector+debug+keyguide');
+
+    const roadBorderRadius = await bottomCenter
+      .locator('section')
+      .first()
+      .evaluate((el) => parseFloat(getComputedStyle(el).borderTopLeftRadius));
+    expect(roadBorderRadius).toBeLessThanOrEqual(16);
+
+    const stockLayout = await topRight
+      .locator('section')
+      .first()
+      .evaluate((el) => {
+        const panelRect = el.getBoundingClientRect();
+        const cargos = Array.from(el.querySelectorAll<HTMLElement>('[data-cargo]')).map((row) => {
+          const r = row.getBoundingClientRect();
+          return {
+            cargo: row.getAttribute('data-cargo'),
+            inBounds: r.left >= panelRect.left - 1 && r.right <= panelRect.right + 1,
+          };
+        });
+        return {
+          overflow: getComputedStyle(el).overflow,
+          cargos,
+        };
+      });
+    expect(stockLayout.overflow).toBe('visible');
+    expect(stockLayout.cargos.length).toBe(4);
+    expect(stockLayout.cargos.every((c) => c.inBounds)).toBe(true);
 
     expect(failures).toEqual([]);
   });

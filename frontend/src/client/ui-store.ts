@@ -17,6 +17,7 @@ interface RenderCostToggles {
 // debug panel is open gl.info.autoReset is off and the counters reflect
 // one whole rendered frame.
 interface RenderStats {
+  fps: number;
   frameMs: number;
   drawCalls: number;
   triangles: number;

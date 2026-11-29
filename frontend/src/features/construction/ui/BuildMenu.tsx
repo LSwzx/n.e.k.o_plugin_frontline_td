@@ -78,7 +78,7 @@ export function BuildMenuView({
   const demolishing = tool.kind === 'demolish';
 
   return (
-    <TacticalPanel tone="mode" compact className={styles['panel']}>
+    <TacticalPanel tone="mode" variant="frameless" compact className={styles['panel']}>
       <div className={styles['toolbar']}>
         <SegmentedTabs<CategoryFilter>
           size="sm"

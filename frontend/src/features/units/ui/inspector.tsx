@@ -184,6 +184,8 @@ const ownUnit = defineInspectorSubject({
   },
   View({ view }) {
     const { t } = useTranslation();
+    const hasLogisticsEnergy =
+      view.logistics?.slots.some((slot) => localName(String(slot.cargo)) === 'energy') ?? false;
     return (
       <>
         <div className={styles['tagRow']}>
@@ -200,7 +202,7 @@ const ownUnit = defineInspectorSubject({
             valueText={hpValueText(view.hpBp, view.unit?.hp ?? 0)}
           />
         )}
-        {view.energyBp !== null && (
+        {!hasLogisticsEnergy && view.energyBp !== null && (
           <MeterBar
             bp={view.energyBp}
             tone="mode"

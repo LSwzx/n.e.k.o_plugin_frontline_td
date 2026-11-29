@@ -1,13 +1,8 @@
-/* The hotbar floats — no framed panel, dark translucent tiles. */
+/* The hotbar floats via variant="frameless" — only its dark translucent tiles carry chrome. */
 .panel {
   width: min(680px, 100%);
   max-width: 100%;
   pointer-events: auto;
-  border: none;
-  background: transparent;
-  box-shadow: none;
-  backdrop-filter: none;
-  overflow: visible;
 }
 
 /* The toolbar row floats above the tiles — the demolish toggle reads as

@@ -275,7 +275,12 @@ export function Minimap({
 
   return (
     <div className={styles['wrapper']} data-testid="minimap-panel">
-      <TacticalPanel tone="mode" className={styles['panel']} bodyClassName={styles['body']}>
+      <TacticalPanel
+        tone="mode"
+        variant="frameless"
+        className={styles['panel']}
+        bodyClassName={styles['body']}
+      >
         <div
           className={styles['frame']}
           data-testid="minimap-frame"
