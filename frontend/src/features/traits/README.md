@@ -24,7 +24,8 @@ waveCapDelta / breatherBp`，状态键 `frontline_td:traits`。
 - 报价只能由与该阵营敌对的一方发出（`isHostile(issuer, faction)`），否则同一阵营可自行开单刷奖励。
 - 命令先完成全部校验再改状态：任一 `pick` 不在待选集合内、或引用未知词条，整条命令拒绝且待选不变（ADR 0027）。
 - `picks` 为空与"待选仍挂起未答"不同：前者关闭报价且不发放，后者仍等待下一次 `traits.choose`。
-- 净难度恒为 `难度点 × (1 − k)`，`k = 0.7`；奖励 `= 基础奖励 × (1 + r × 净难度)`，`r = 0.15`，全整数运算。
+- 净难度恒为 `难度点 × (1 − k)`，奖励 `= 基础奖励 × (1 + r × 净难度)`，全整数运算；
+  `k`、`r`、基础奖励的取值只出现在 `rules/index.ts` 的命名常数里（ADR 0061）。
 - 奖励只经 `logistics.grantStock` 入账：本模块命令调用物流公开写接口，不直写 `CargoStore`（组件单写者）。
 - 报价抽取只使用注册过的 `frontline_td:traits.offers` RNG 流（ADR 0023）。
 - `waveCapDelta` 累计不超过 12；`breatherBp` 只降不升；每层至多一次报价。
@@ -37,3 +38,4 @@ waveCapDelta / breatherBp`，状态键 `frontline_td:traits`。
 - [ADR 0026](../../../../docs/adr/0026-kernel-implementation-conventions.md)（组件单写者与延迟结构操作）
 - [ADR 0027](../../../../docs/adr/0027-map-terrain-flowfield-movement.md)（命令先校验后改）
 - [ADR 0062](../../../../docs/adr/0062-client-contribution-registry.md)（HUD 面板由功能声明、app 装配）
+- [ADR 0061](../../../../docs/adr/0061-doc-abstraction-and-tuning-records.md)（调参取值只进代码常数，不进文档）
