@@ -6,9 +6,11 @@ import {
   applyScatter,
   computeProps,
   createScatterTransitionUniforms,
+  propPalette,
   SCATTER_MESH_PREFIX,
   type PropKind,
 } from './scatter-assets';
+import { VISUAL } from '../../../render/theme/index';
 import { createOreClusterGeometry, createShrubGeometry } from './scatter-geometries';
 
 const db = loadContent();
@@ -145,11 +147,30 @@ describe('computeProps & applyScatter across surfaces', () => {
     mat.dispose();
   });
 
-  it('builds non-empty ore cluster and shrub geometries under robot height', () => {
+  it('builds sculpted ore cluster and shrub geometries with crystal/rock vertex colors under robot height', () => {
     const oreGeo = createOreClusterGeometry();
     oreGeo.computeBoundingBox();
-    expect(oreGeo.getAttribute('position').count).toBeGreaterThan(0);
+    const posAttr = oreGeo.getAttribute('position');
+    const colAttr = oreGeo.getAttribute('color');
+    expect(posAttr.count).toBeGreaterThan(0);
+    expect(colAttr).toBeDefined();
+    expect(colAttr.count).toBe(posAttr.count);
     expect(oreGeo.boundingBox?.max.y ?? Infinity).toBeLessThan(0.5);
+
+    let hasDarkHostRock = false;
+    let hasWarmCrystal = false;
+    for (let i = 0; i < colAttr.count; i++) {
+      const r = colAttr.getX(i);
+      const b = colAttr.getZ(i);
+      if (r <= b) {
+        hasDarkHostRock = true;
+      }
+      if (r > b + 0.3) {
+        hasWarmCrystal = true;
+      }
+    }
+    expect(hasDarkHostRock).toBe(true);
+    expect(hasWarmCrystal).toBe(true);
     oreGeo.dispose();
 
     const shrubGeo = createShrubGeometry();
@@ -157,5 +178,49 @@ describe('computeProps & applyScatter across surfaces', () => {
     expect(shrubGeo.getAttribute('position').count).toBeGreaterThan(0);
     expect(shrubGeo.boundingBox?.max.y ?? Infinity).toBeLessThan(0.5);
     shrubGeo.dispose();
+  });
+
+  it('uses a neutral stone palette and scales interior ore outcrops larger than corner cells', () => {
+    const stoneColor = new THREE.Color(propPalette(VISUAL).stone);
+    const r = Math.round(stoneColor.r * 255);
+    const g = Math.round(stoneColor.g * 255);
+    const b = Math.round(stoneColor.b * 255);
+    expect(Math.abs(r - g)).toBeLessThan(20);
+    expect(Math.abs(g - b)).toBeLessThan(20);
+
+    const oreId = surfIdx('frontline_td:ore_field');
+    const grid = {
+      width: 3,
+      height: 3,
+      surfaces: new Uint16Array(9).fill(oreId),
+    };
+    const props = computeProps(1.0, grid, db);
+    const maxScaleForCell = (cellIndex: number) =>
+      Math.max(...props.ore.filter((p) => p.cell === cellIndex).map((p) => p.scale));
+
+    const centerMax = maxScaleForCell(4);
+    const cornerMax = maxScaleForCell(0);
+    expect(centerMax).toBeGreaterThan(cornerMax);
+
+    // Irregular 5-cell L-shaped ore vein inside a 4x4 grid: inner elbow (1,2) > outer tip (3,2)
+    const groundId = surfIdx('frontline_td:ground');
+    const lGrid = {
+      width: 4,
+      height: 4,
+      surfaces: new Uint16Array(16).fill(groundId),
+    };
+    for (const [lx, ly] of [
+      [1, 0],
+      [1, 1],
+      [1, 2],
+      [2, 2],
+      [3, 2],
+    ]) {
+      lGrid.surfaces[(ly ?? 0) * 4 + (lx ?? 0)] = oreId;
+    }
+    const lProps = computeProps(1.0, lGrid, db);
+    const lMaxScale = (cx: number, cy: number) =>
+      Math.max(...lProps.ore.filter((p) => p.cell === cy * 4 + cx).map((p) => p.scale));
+    expect(lMaxScale(1, 2)).toBeGreaterThan(lMaxScale(3, 2));
   });
 });

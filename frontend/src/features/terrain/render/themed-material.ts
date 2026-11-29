@@ -92,8 +92,9 @@ export function createThemedTerrainMaterial(
     shader.uniforms['uDepositMap'] = { value: params.depositMap ?? null };
     shader.uniforms['uDepositOn'] = { value: params.depositMap === undefined ? 0 : 1 };
     shader.uniforms['uDepositHighlight'] = uniforms.depositHighlight;
-    shader.uniforms['uOreBedColor'] = { value: new THREE.Color('#3b332b') };
-    shader.uniforms['uOreVeinColor'] = { value: new THREE.Color('#e6a425') };
+    shader.uniforms['uOreApronColor'] = { value: new THREE.Color('#7b7966') };
+    shader.uniforms['uOreBedColor'] = { value: new THREE.Color('#585548') };
+    shader.uniforms['uOreVeinColor'] = { value: new THREE.Color('#b87828') };
     shader.uniforms['uForestColor'] = { value: new THREE.Color('#2c5628') };
     shader.uniforms['uWaterBankColor'] = { value: new THREE.Color('#6d6850') };
     shader.uniforms['uShallowWaterColor'] = { value: new THREE.Color('#38839c') };
@@ -144,6 +145,7 @@ export function createThemedTerrainMaterial(
         uniform sampler2D uDepositMap;
         uniform float uDepositOn;
         uniform float uDepositHighlight;
+        uniform vec3 uOreApronColor;
         uniform vec3 uOreBedColor;
         uniform vec3 uOreVeinColor;
         uniform vec3 uForestColor;
@@ -174,6 +176,7 @@ export function createThemedTerrainMaterial(
         float ftdForestW = 0.0;
         float ftdRockW = 0.0;
         float ftdOreW = 0.0;
+        float ftdOreApron = 0.0;
         float ftdOreVein = 0.0;
         float ftdOreRaw = 0.0;
         float ftdInBoundsSoft = 0.0;
@@ -203,9 +206,12 @@ export function createThemedTerrainMaterial(
             ftdWaterW = smoothstep(0.24, 0.46, waterRaw + surfJitter * 0.45);
             ftdDeepT = smoothstep(0.58, 0.86, waterRaw);
             ftdRockW = smoothstep(0.20, 0.66, surf.b + surfJitter) * ftdInBoundsSoft;
+            float oreGrit = (ftdValueNoise(terP * 3.1 + 17.9) - 0.5) * 0.20
+              + (ftdValueNoise(terP * 7.4 + 63.4) - 0.5) * 0.12;
             ftdOreRaw = surf.r * ftdInBoundsSoft;
-            ftdOreW = smoothstep(0.16, 0.58, surf.r + surfJitter * 0.75) * ftdInBoundsSoft;
-            ftdAnySurface = max(max(ftdWaterW, ftdOreW), max(ftdForestW, ftdRockW));
+            ftdOreApron = smoothstep(0.30, 0.72, ftdOreRaw + oreGrit) * ftdInBoundsSoft;
+            ftdOreW = smoothstep(0.62, 0.94, ftdOreRaw + oreGrit * 0.6) * ftdInBoundsSoft;
+            ftdAnySurface = max(max(ftdWaterW, ftdOreApron), max(ftdForestW, ftdRockW));
             if (uDirtOn > 0.5) {
               float dirtM = smoothstep(0.56, 0.72, ftdValueNoise(terP / 11.0 + 91.3))
                 * (0.75 + ftdValueNoise(terP / 3.0 + 17.7) * 0.5)
@@ -220,10 +226,13 @@ export function createThemedTerrainMaterial(
             diffuseColor.rgb = mix(diffuseColor.rgb, mix(shallowCol, deepCol, ftdDeepT), ftdWaterW);
             vec3 rockCol = uRockColor * (0.80 + 0.36 * ftdValueNoise(terP * 2.8 + 41.0));
             diffuseColor.rgb = mix(diffuseColor.rgb, rockCol, ftdRockW);
-            float oreRidge = 1.0 - abs(ftdValueNoise(terP * 2.7 + 11.3) * 2.0 - 1.0);
-            ftdOreVein = smoothstep(0.52, 0.86, oreRidge) * smoothstep(0.28, 0.68, surf.r);
-            vec3 oreCol = mix(uOreBedColor, uOreVeinColor, ftdOreVein * 0.88);
-            diffuseColor.rgb = mix(diffuseColor.rgb, oreCol, ftdOreW);
+            float fineGrit = 0.90 + 0.20 * ftdValueNoise(terP * 9.5 + 19.3);
+            vec3 screeOuter = uOreApronColor * fineGrit;
+            diffuseColor.rgb = mix(diffuseColor.rgb, screeOuter, ftdOreApron * 0.40);
+            vec3 screeCore = uOreBedColor * (0.88 + 0.22 * ftdValueNoise(terP * 11.0 + 37.2));
+            ftdOreVein = smoothstep(0.78, 0.98, ftdOreRaw);
+            screeCore += uOreVeinColor * (ftdOreVein * 0.05);
+            diffuseColor.rgb = mix(diffuseColor.rgb, screeCore, ftdOreW * 0.46);
           } else if (uDirtOn > 0.5) {
             // Dirt/gravel patches: a second low-frequency field picks out
             // worn ground around ~10-cell blobs.
@@ -253,7 +262,8 @@ export function createThemedTerrainMaterial(
         '#include <roughnessmap_fragment>',
         `#include <roughnessmap_fragment>
         roughnessFactor = mix(roughnessFactor, mix(0.26, 0.14, ftdDeepT), ftdWaterW * (1.0 - uInfo2D));
-        roughnessFactor = mix(roughnessFactor, 0.38, ftdOreW * ftdOreVein * (1.0 - uInfo2D));`,
+        roughnessFactor = mix(roughnessFactor, 0.92, ftdOreApron * (1.0 - uInfo2D));
+        roughnessFactor = mix(roughnessFactor, 0.88, ftdOreW * (1.0 - uInfo2D));`,
       )
       .replace(
         '#include <opaque_fragment>',
@@ -266,23 +276,60 @@ export function createThemedTerrainMaterial(
           tacCol = mix(tacCol, tacCol * vec3(0.76, 0.92, 0.78), ftdForestW);
           tacCol = mix(tacCol, mix(vec3(0.08, 0.19, 0.26), vec3(0.04, 0.10, 0.17), ftdDeepT), ftdWaterW);
           tacCol = mix(tacCol, vec3(grey * 0.30 + 0.035), ftdRockW);
-          vec3 tacOre = mix(vec3(0.20, 0.16, 0.09), vec3(0.50, 0.36, 0.10), ftdOreVein);
-          float tacOreRim = (1.0 - smoothstep(0.02, 0.14, abs(ftdOreRaw - 0.45))) * ftdInBoundsSoft;
-          tacOre = mix(tacOre, vec3(0.68, 0.50, 0.14), tacOreRim * 0.75);
-          tacCol = mix(tacCol, tacOre, ftdOreW);
+          vec2 tacCell = floor(vTerWorld.xz);
+          float tacIn = step(0.0, vTerWorld.x) * step(vTerWorld.x, uMapSize.x)
+            * step(0.0, vTerWorld.z) * step(vTerWorld.z, uMapSize.y);
+          float oreCell = step(0.5, texture2D(uSurfaceMap, (tacCell + 0.5) / uMapSize).r) * tacIn;
+          if (oreCell > 0.5) {
+            vec2 cf = fract(vTerWorld.xz);
+            vec2 fw = max(fwidth(vTerWorld.xz) * 1.6, vec2(0.03));
+            float nW = step(1.0, tacCell.x)
+              * step(0.5, texture2D(uSurfaceMap, (tacCell + vec2(-0.5, 0.5)) / uMapSize).r);
+            float nE = step(tacCell.x + 1.5, uMapSize.x)
+              * step(0.5, texture2D(uSurfaceMap, (tacCell + vec2(1.5, 0.5)) / uMapSize).r);
+            float nN = step(1.0, tacCell.y)
+              * step(0.5, texture2D(uSurfaceMap, (tacCell + vec2(0.5, -0.5)) / uMapSize).r);
+            float nS = step(tacCell.y + 1.5, uMapSize.y)
+              * step(0.5, texture2D(uSurfaceMap, (tacCell + vec2(0.5, 1.5)) / uMapSize).r);
+            float tacRim = max(
+              max((1.0 - nW) * (1.0 - smoothstep(0.0, fw.x * 1.4, cf.x)),
+                  (1.0 - nE) * (1.0 - smoothstep(0.0, fw.x * 1.4, 1.0 - cf.x))),
+              max((1.0 - nN) * (1.0 - smoothstep(0.0, fw.y * 1.4, cf.y)),
+                  (1.0 - nS) * (1.0 - smoothstep(0.0, fw.y * 1.4, 1.0 - cf.y)))
+            );
+            float hatch = smoothstep(0.38, 0.5, abs(fract((vTerWorld.x + vTerWorld.z) * 1.5) - 0.5));
+            vec3 tacOreFill = mix(vec3(0.145, 0.12, 0.072), vec3(0.195, 0.158, 0.085), hatch);
+            tacCol = mix(tacOreFill, vec3(0.68, 0.48, 0.13), tacRim * 0.88);
+          }
           gl_FragColor.rgb = mix(gl_FragColor.rgb, tacCol, uInfo2D);
           gl_FragColor.rgb = ftdCoverApply(gl_FragColor.rgb, vTerWorld.xz);
           if (uDepositOn > 0.5 && uDepositHighlight > 0.001) {
-            float dep = texture2D(uDepositMap, vTerWorld.xz / uMapSize).r;
-            float depW = max(fwidth(dep) * 1.5, 0.035);
+            vec2 depCellCoord = floor(vTerWorld.xz);
             float depIn = step(0.0, vTerWorld.x) * step(vTerWorld.x, uMapSize.x)
               * step(0.0, vTerWorld.z) * step(vTerWorld.z, uMapSize.y);
-            float fogG = texture2D(uFtdFogMap, vTerWorld.xz / uFtdFogMapSize).g;
-            float exploredMask = 1.0 - smoothstep(0.60, 0.78, fogG);
-            float depRim = 1.0 - smoothstep(0.01, 0.045 + depW, abs(dep - 0.5));
-            float depFill = step(0.5, dep) * 0.15;
-            float depAlpha = max(depFill, depRim * 0.88) * depIn * exploredMask * uDepositHighlight;
-            gl_FragColor.rgb = mix(gl_FragColor.rgb, uDepositHighlightColor, depAlpha);
+            float depCell = step(0.5, texture2D(uDepositMap, (depCellCoord + 0.5) / uMapSize).r) * depIn;
+            if (depCell > 0.5) {
+              vec2 dcf = fract(vTerWorld.xz);
+              vec2 dfw = max(fwidth(vTerWorld.xz) * 1.6, vec2(0.03));
+              float dnW = step(1.0, depCellCoord.x)
+                * step(0.5, texture2D(uDepositMap, (depCellCoord + vec2(-0.5, 0.5)) / uMapSize).r);
+              float dnE = step(depCellCoord.x + 1.5, uMapSize.x)
+                * step(0.5, texture2D(uDepositMap, (depCellCoord + vec2(1.5, 0.5)) / uMapSize).r);
+              float dnN = step(1.0, depCellCoord.y)
+                * step(0.5, texture2D(uDepositMap, (depCellCoord + vec2(0.5, -0.5)) / uMapSize).r);
+              float dnS = step(depCellCoord.y + 1.5, uMapSize.y)
+                * step(0.5, texture2D(uDepositMap, (depCellCoord + vec2(0.5, 1.5)) / uMapSize).r);
+              float depRim = max(
+                max((1.0 - dnW) * (1.0 - smoothstep(0.0, dfw.x * 1.4, dcf.x)),
+                    (1.0 - dnE) * (1.0 - smoothstep(0.0, dfw.x * 1.4, 1.0 - dcf.x))),
+                max((1.0 - dnN) * (1.0 - smoothstep(0.0, dfw.y * 1.4, dcf.y)),
+                    (1.0 - dnS) * (1.0 - smoothstep(0.0, dfw.y * 1.4, 1.0 - dcf.y)))
+              );
+              float fogG = texture2D(uFtdFogMap, vTerWorld.xz / uFtdFogMapSize).g;
+              float exploredMask = 1.0 - smoothstep(0.60, 0.78, fogG);
+              float depAlpha = max(0.16, depRim * 0.90) * exploredMask * uDepositHighlight;
+              gl_FragColor.rgb = mix(gl_FragColor.rgb, uDepositHighlightColor, depAlpha);
+            }
           }
         }`,
       )
@@ -308,6 +355,6 @@ export function createThemedTerrainMaterial(
         gl_FragColor.rgb = ftdFogApply(gl_FragColor.rgb, vTerWorld.xz, vFtdFogDist);`,
       );
   };
-  mat.customProgramCacheKey = () => 'themed-terrain-fog-cover-surface-v3';
+  mat.customProgramCacheKey = () => 'themed-terrain-fog-cover-surface-v7';
   return { material: mat, uniforms };
 }
