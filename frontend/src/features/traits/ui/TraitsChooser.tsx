@@ -59,55 +59,60 @@ export function TraitsChooser({ ctx }: HudPanelProps) {
   };
   const netPercent = Math.floor(offer.netBp / 100);
   return (
-    <TacticalPanel tone="warn" compact>
-      <div className={styles['root']} data-testid="traits-offer">
-        <div className={styles['title']}>{t('traits.title')}</div>
-        <div className={styles['hint']}>
-          {t('traits.hint', { net: netPercent, left: offer.offersLeft })}
+    // Positioned wrapper, not a styled panel: `TacticalPanel compact` is a
+    // 999px capsule, so a tall card has to escape the slot instead of
+    // borrowing that shape.
+    <div className={styles['overlay']}>
+      <TacticalPanel tone="warn">
+        <div className={styles['root']} data-testid="traits-offer">
+          <div className={styles['title']}>{t('traits.title')}</div>
+          <div className={styles['hint']}>
+            {t('traits.hint', { net: netPercent, left: offer.offersLeft })}
+          </div>
+          <ul className={styles['list']}>
+            {offer.offers.map((index) => {
+              const trait = traitFor(ctx.db, index);
+              if (trait === undefined) {
+                return null;
+              }
+              const stem = keyStem(trait.id);
+              return (
+                <li key={index} className={styles['item']}>
+                  <div className={styles['name']}>
+                    {t(`traits.def.${stem}`, { defaultValue: stem })}
+                  </div>
+                  <div className={styles['desc']}>
+                    {t('traits.effect', {
+                      grant: Math.floor(trait.grantMilli / 1000),
+                      cap: trait.waveCapDelta,
+                      breather: Math.floor(trait.breatherBp / 100),
+                      points: trait.difficulty,
+                    })}
+                  </div>
+                  <ActionButton
+                    size="sm"
+                    variant="primary"
+                    onClick={() => {
+                      answer([index]);
+                    }}
+                  >
+                    {t('traits.take')}
+                  </ActionButton>
+                </li>
+              );
+            })}
+          </ul>
+          <ActionButton
+            size="sm"
+            variant="ghost"
+            onClick={() => {
+              answer([]);
+            }}
+          >
+            {t('traits.skip')}
+          </ActionButton>
         </div>
-        <ul className={styles['list']}>
-          {offer.offers.map((index) => {
-            const trait = traitFor(ctx.db, index);
-            if (trait === undefined) {
-              return null;
-            }
-            const stem = keyStem(trait.id);
-            return (
-              <li key={index} className={styles['item']}>
-                <div className={styles['name']}>
-                  {t(`traits.def.${stem}`, { defaultValue: stem })}
-                </div>
-                <div className={styles['desc']}>
-                  {t('traits.effect', {
-                    grant: Math.floor(trait.grantMilli / 1000),
-                    cap: trait.waveCapDelta,
-                    breather: Math.floor(trait.breatherBp / 100),
-                    points: trait.difficulty,
-                  })}
-                </div>
-                <ActionButton
-                  size="sm"
-                  variant="primary"
-                  onClick={() => {
-                    answer([index]);
-                  }}
-                >
-                  {t('traits.take')}
-                </ActionButton>
-              </li>
-            );
-          })}
-        </ul>
-        <ActionButton
-          size="sm"
-          variant="ghost"
-          onClick={() => {
-            answer([]);
-          }}
-        >
-          {t('traits.skip')}
-        </ActionButton>
-      </div>
-    </TacticalPanel>
+      </TacticalPanel>
+    </div>
   );
 }
