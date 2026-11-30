@@ -1,7 +1,7 @@
 # traits
 
 ## 职责
-层间"词条"抉择（ADR 0067）：模式在每层开始时向某个阵营发出报价，该阵营取用其中一词条或全部放弃。
+层间"词条"抉择（ADR 0068）：模式在每层开始时向某个阵营发出报价，该阵营取用其中一词条或全部放弃。
 取用即立刻获得材料并累积难度点，难度点经净难度公式换算成额外奖励，同时把"单波上限 +N、
 间歇时长 ×bp"交给玩法导演读取。放弃不产生任何奖励。
 
@@ -35,7 +35,7 @@ waveCapDelta / breatherBp`，状态键 `frontline_td:traits`。
 - `waveCapDelta` 累计不超过 12；`breatherBp` 只降不升；每层至多一次报价。
 
 ## 对应设计
-- [ADR 0067](../../../../docs/adr/0067-traits-and-difficulty-reward.md)
+- [ADR 0068](../../../../docs/adr/0068-traits-and-difficulty-reward.md)
 - [ADR 0019](../../../../docs/adr/0019-factions-and-pluggable-modes.md)（通用模块 + 玩法装配）
 - [ADR 0023](../../../../docs/adr/0023-grid-layers-groups-commands-rng-runtime-limits.md)（RNG 流与命令 schema）
 - [ADR 0020](../../../../docs/adr/0020-numeric-time-capacity-conventions.md)（千分单位与整数运算）

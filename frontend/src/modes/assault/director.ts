@@ -159,7 +159,7 @@ export function createDirectorController(options: DirectorOptions): Controller {
       const guard = byTag.get(GUARD_TAG);
       const raid = byTag.get(RAID_TAG);
       const wave = byTag.get(waveTag());
-      // Difficulty taken by the opposing side (ADR 0067). The channel is
+      // Difficulty taken by the opposing side (ADR 0068). The channel is
       // cross-faction on purpose: the director has to know how hard it was
       // asked to be, and the knobs are public information.
       const diff = readChannel(input.snapshot, TraitsDifficultyChannel)?.rows.find(
