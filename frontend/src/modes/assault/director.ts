@@ -16,10 +16,11 @@
 // 'garrison:<x>,<y>', 'wave:<n>' — never by heuristics. All mutable
 // state lives in save()/load() so save/restore mid-match stays
 // deterministic.
-import { TICKS_PER_SECOND, readChannel } from '../../core/index';
+import { TICKS_PER_SECOND, readChannel, snapshotFactionStat } from '../../core/index';
 import type { ContentDb } from '../../content/index';
 import type { FactionId, Snapshot } from '../../core/index';
 import { garrisonTag, nearest, scanStructures } from './director-scan';
+import { DirectorBreather, DirectorWaveCap } from './protocol';
 import { DenseUnitsChannel } from '../../features/units/protocol';
 import { SquadsChannel } from '../../features/squads/protocol';
 import type { SquadView } from '../../features/squads/protocol';
@@ -166,7 +167,9 @@ export function createDirectorController(options: DirectorOptions): Controller {
         (row) => row.faction === Number(faction),
       );
       const capDelta = diff?.waveCapDelta ?? 0;
-      const breatherTicks = Math.max(
+      // Trait picks retune the actor's own pacing; DirectorBreather and
+      // DirectorWaveCap sit on top of that as the faction-modifier layer.
+      const traitBreatherTicks = Math.max(
         1,
         Math.floor((BREATHER_TICKS * (diff?.breatherBp ?? 10_000)) / 10_000),
       );
@@ -175,7 +178,14 @@ export function createDirectorController(options: DirectorOptions): Controller {
       const startBreather = (): void => {
         wavesDone += 1;
         phase = 'breather';
-        gatherStart = input.tick + breatherTicks;
+        gatherStart =
+          input.tick +
+          snapshotFactionStat(
+            input.snapshot,
+            Number(faction),
+            DirectorBreather,
+            traitBreatherTicks,
+          );
         for (const target of hostile) {
           input.issue(OfferTraitsCommand.type, { faction: target });
         }
@@ -214,18 +224,19 @@ export function createDirectorController(options: DirectorOptions): Controller {
             });
           }
         }
-        const rest = units.monsters.filter((m) => !claimed.has(m.handle));
+        const rest = units.monsters.filter((m) => !claimed.has(m.handle)).slice(0, 64);
         if (rest.length > 0) {
           input.issue(SquadsCreate.type, {
             units: rest.map((m) => m.handle),
-            strength: rest.length,
+            strength: Math.min(64, rest.length),
             tag: GUARD_TAG,
           });
         }
-        if (units.raiders.length > 0) {
+        const raiders = units.raiders.slice(0, 64);
+        if (raiders.length > 0) {
           input.issue(SquadsCreate.type, {
-            units: units.raiders.map((r) => r.handle),
-            strength: units.raiders.length,
+            units: raiders.map((r) => r.handle),
+            strength: Math.min(64, raiders.length),
             tag: RAID_TAG,
           });
         }
@@ -254,12 +265,13 @@ export function createDirectorController(options: DirectorOptions): Controller {
         if (g === undefined) {
           const pool = units.monsters.filter((m) => !assigned.has(m.handle)).map((m) => m.handle);
           if (pool.length > 0) {
+            const picked = pool.slice(0, GARRISON_STRENGTH);
             input.issue(SquadsCreate.type, {
-              units: pool,
+              units: picked,
               strength: GARRISON_STRENGTH,
               tag: garrisonTag(op.x, op.y),
             });
-            for (const h of pool) {
+            for (const h of picked) {
               assigned.add(h);
             }
           }
@@ -320,8 +332,21 @@ export function createDirectorController(options: DirectorOptions): Controller {
           if (pool.length === 0) {
             return;
           }
-          const cap = Math.min(WAVE_CAP_BASE + WAVE_CAP_STEP * wavesDone + capDelta, WAVE_CAP_MAX);
-          input.issue(SquadsCreate.type, { units: pool, strength: cap, tag: waveTag() });
+          // `capDelta` is the trait layer; DirectorWaveCap is the faction
+          // modifier layer applied on top of it.
+          const rawCap = Math.min(
+            WAVE_CAP_BASE + WAVE_CAP_STEP * wavesDone + capDelta,
+            WAVE_CAP_MAX,
+          );
+          const waveCap = Math.max(
+            1,
+            Math.min(
+              64,
+              snapshotFactionStat(input.snapshot, Number(faction), DirectorWaveCap, rawCap),
+            ),
+          );
+          const waveUnits = pool.slice(0, waveCap);
+          input.issue(SquadsCreate.type, { units: waveUnits, strength: waveCap, tag: waveTag() });
           return;
         }
         if (wave.order.kind === 'idle') {

@@ -73,62 +73,214 @@ export function createGrassGeometry(): THREE.BufferGeometry {
   return geo;
 }
 
-function pushFlatTri(
-  out: number[],
-  ax: number,
-  ay: number,
-  az: number,
-  bx: number,
-  by: number,
-  bz: number,
-  cx: number,
-  cy: number,
-  cz: number,
+type Vec3 = readonly [number, number, number];
+
+function pushColoredTri(
+  pos: number[],
+  col: number[],
+  a: Vec3,
+  b: Vec3,
+  c: Vec3,
+  ca: Vec3,
+  cb: Vec3,
+  cc: Vec3,
 ): void {
-  out.push(ax, ay, az, bx, by, bz, cx, cy, cz);
+  pos.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
+  col.push(ca[0], ca[1], ca[2], cb[0], cb[1], cb[2], cc[0], cc[1], cc[2]);
 }
 
-// Mineral crystal cluster: 4 angled, tapered 5-sided prisms radiating from a
-// compact stone base (height ~0.24..0.35 cells, safely below robot height).
-// Emits unshared triangle vertices so computeVertexNormals() produces crisp
-// faceted planes under sunlight.
+function appendBasaltPlinth(
+  pos: number[],
+  col: number[],
+  spec: {
+    ox: number;
+    oz: number;
+    rx: number;
+    rz: number;
+    rTopScale: number;
+    h: number;
+    tiltX: number;
+    tiltZ: number;
+    seed: number;
+  },
+): void {
+  const SIDES = 6;
+  const bot: Vec3[] = [];
+  const top: Vec3[] = [];
+  let topCenterX = 0;
+  let topCenterY = 0;
+  let topCenterZ = 0;
+  for (let i = 0; i < SIDES; i++) {
+    const a = (i / SIDES) * Math.PI * 2 + spec.seed * 0.17;
+    const rJit = 0.78 + cellHash(i, spec.seed, 31) * U32 * 0.44;
+    const tJit = 0.82 + cellHash(i, spec.seed, 43) * U32 * 0.32;
+    const bx = spec.ox + Math.cos(a) * spec.rx * rJit;
+    const bz = spec.oz + Math.sin(a) * spec.rz * rJit;
+    const tx = spec.ox + spec.tiltX * spec.h + Math.cos(a) * spec.rx * spec.rTopScale * rJit;
+    const ty = spec.h * tJit;
+    const tz = spec.oz + spec.tiltZ * spec.h + Math.sin(a) * spec.rz * spec.rTopScale * rJit;
+    bot.push([bx, 0, bz]);
+    top.push([tx, ty, tz]);
+    topCenterX += tx;
+    topCenterY += ty;
+    topCenterZ += tz;
+  }
+  const topCenter: Vec3 = [topCenterX / SIDES, (topCenterY / SIDES) * 1.04, topCenterZ / SIDES];
+  // Cool matte dark slate root stones (r < b keeps ftdCrystal = 0).
+  const rootC: Vec3 = [0.17, 0.18, 0.2];
+  const topC: Vec3 = [0.23, 0.24, 0.27];
+  for (let i = 0; i < SIDES; i++) {
+    const next = (i + 1) % SIDES;
+    const b0 = bot[i];
+    const b1 = bot[next];
+    const t0 = top[i];
+    const t1 = top[next];
+    if (b0 === undefined || b1 === undefined || t0 === undefined || t1 === undefined) {
+      continue;
+    }
+    pushColoredTri(pos, col, b0, t1, b1, rootC, topC, rootC);
+    pushColoredTri(pos, col, b0, t0, t1, rootC, topC, topC);
+    pushColoredTri(pos, col, t0, topCenter, t1, topC, topC, topC);
+  }
+}
+
+interface PointedQuartzSpec {
+  ox: number;
+  oz: number;
+  y0: number;
+  rBase: number;
+  rTop: number;
+  h: number;
+  capH: number;
+  tiltX: number;
+  tiltZ: number;
+  rot: number;
+  cRoot: Vec3;
+  cMid: Vec3;
+  cTip: Vec3;
+}
+
+function pushPointedQuartz(pos: number[], col: number[], sp: PointedQuartzSpec): void {
+  const SIDES = 6;
+  const tcX = sp.ox + sp.tiltX * sp.h;
+  const tcY = sp.y0 + sp.h;
+  const tcZ = sp.oz + sp.tiltZ * sp.h;
+  const tip: Vec3 = [tcX + sp.tiltX * sp.capH * 1.1, tcY + sp.capH, tcZ + sp.tiltZ * sp.capH * 1.1];
+  for (let i = 0; i < SIDES; i++) {
+    const a0 = sp.rot + (i / SIDES) * Math.PI * 2;
+    const a1 = sp.rot + ((i + 1) / SIDES) * Math.PI * 2;
+    const b0: Vec3 = [sp.ox + Math.cos(a0) * sp.rBase, sp.y0, sp.oz + Math.sin(a0) * sp.rBase];
+    const b1: Vec3 = [sp.ox + Math.cos(a1) * sp.rBase, sp.y0, sp.oz + Math.sin(a1) * sp.rBase];
+    const ty0 = tcY + Math.cos(a0 * 2 - sp.rot) * sp.rTop * 0.18;
+    const ty1 = tcY + Math.cos(a1 * 2 - sp.rot) * sp.rTop * 0.18;
+    const t0: Vec3 = [tcX + Math.cos(a0) * sp.rTop, ty0, tcZ + Math.sin(a0) * sp.rTop];
+    const t1: Vec3 = [tcX + Math.cos(a1) * sp.rTop, ty1, tcZ + Math.sin(a1) * sp.rTop];
+    pushColoredTri(pos, col, b0, t1, b1, sp.cRoot, sp.cMid, sp.cRoot);
+    pushColoredTri(pos, col, b0, t0, t1, sp.cRoot, sp.cMid, sp.cMid);
+    pushColoredTri(pos, col, t0, tip, t1, sp.cMid, sp.cTip, sp.cMid);
+  }
+}
+
+// Slender pointed champagne-amber quartz cluster rooted in 2 small irregular
+// fractured dark-slate stones (height <= 0.44 cells, safely below robot height).
 export function createOreClusterGeometry(): THREE.BufferGeometry {
   const pos: number[] = [];
-  const specs = [
-    { ox: 0.0, oz: 0.0, rBase: 0.095, rTop: 0.025, h: 0.34, tiltX: 0.08, tiltZ: -0.05 },
-    { ox: 0.09, oz: 0.05, rBase: 0.072, rTop: 0.018, h: 0.25, tiltX: 0.28, tiltZ: 0.18 },
-    { ox: -0.08, oz: 0.06, rBase: 0.068, rTop: 0.018, h: 0.24, tiltX: -0.26, tiltZ: 0.22 },
-    { ox: -0.02, oz: -0.09, rBase: 0.065, rTop: 0.016, h: 0.22, tiltX: -0.08, tiltZ: -0.3 },
+  const col: number[] = [];
+
+  appendBasaltPlinth(pos, col, {
+    ox: 0.01,
+    oz: 0.0,
+    rx: 0.145,
+    rz: 0.12,
+    rTopScale: 0.72,
+    h: 0.042,
+    tiltX: -0.05,
+    tiltZ: 0.04,
+    seed: 7,
+  });
+  appendBasaltPlinth(pos, col, {
+    ox: -0.055,
+    oz: 0.038,
+    rx: 0.105,
+    rz: 0.09,
+    rTopScale: 0.7,
+    h: 0.035,
+    tiltX: 0.08,
+    tiltZ: -0.06,
+    seed: 19,
+  });
+
+  const cRoot: Vec3 = [0.42, 0.23, 0.09];
+  const cMid: Vec3 = [0.88, 0.65, 0.26];
+  const cTip: Vec3 = [1.02, 0.95, 0.72];
+  const spires = [
+    {
+      ox: 0.01,
+      oz: 0.0,
+      y0: 0.01,
+      rBase: 0.072,
+      rTop: 0.052,
+      h: 0.28,
+      capH: 0.13,
+      tiltX: 0.08,
+      tiltZ: -0.05,
+      rot: 0.2,
+    },
+    {
+      ox: 0.085,
+      oz: 0.04,
+      y0: 0.008,
+      rBase: 0.056,
+      rTop: 0.04,
+      h: 0.21,
+      capH: 0.1,
+      tiltX: 0.34,
+      tiltZ: 0.2,
+      rot: 1.1,
+    },
+    {
+      ox: -0.075,
+      oz: 0.05,
+      y0: 0.008,
+      rBase: 0.054,
+      rTop: 0.038,
+      h: 0.19,
+      capH: 0.09,
+      tiltX: -0.32,
+      tiltZ: 0.24,
+      rot: 2.0,
+    },
+    {
+      ox: -0.01,
+      oz: -0.085,
+      y0: 0.006,
+      rBase: 0.048,
+      rTop: 0.034,
+      h: 0.15,
+      capH: 0.075,
+      tiltX: -0.1,
+      tiltZ: -0.38,
+      rot: 2.9,
+    },
+    {
+      ox: 0.065,
+      oz: -0.06,
+      y0: 0.005,
+      rBase: 0.042,
+      rTop: 0.03,
+      h: 0.12,
+      capH: 0.06,
+      tiltX: 0.4,
+      tiltZ: -0.3,
+      rot: 3.7,
+    },
   ] as const;
-  const SIDES = 5;
-  for (const [s, sp] of specs.entries()) {
-    const rot = s * 0.9;
-    const tipX = sp.ox + sp.tiltX * sp.h;
-    const tipY = sp.h + sp.rTop * 1.4;
-    const tipZ = sp.oz + sp.tiltZ * sp.h;
-    const topCenterX = sp.ox + sp.tiltX * sp.h * 0.78;
-    const topCenterY = sp.h * 0.88;
-    const topCenterZ = sp.oz + sp.tiltZ * sp.h * 0.78;
-    for (let i = 0; i < SIDES; i++) {
-      const a0 = rot + (i / SIDES) * Math.PI * 2;
-      const a1 = rot + ((i + 1) / SIDES) * Math.PI * 2;
-      const bx0 = sp.ox + Math.cos(a0) * sp.rBase;
-      const bz0 = sp.oz + Math.sin(a0) * sp.rBase;
-      const bx1 = sp.ox + Math.cos(a1) * sp.rBase;
-      const bz1 = sp.oz + Math.sin(a1) * sp.rBase;
-      const tx0 = topCenterX + Math.cos(a0) * sp.rTop;
-      const tz0 = topCenterZ + Math.sin(a0) * sp.rTop;
-      const tx1 = topCenterX + Math.cos(a1) * sp.rTop;
-      const tz1 = topCenterZ + Math.sin(a1) * sp.rTop;
-      // Side quad (2 tris, outward CCW winding)
-      pushFlatTri(pos, bx0, 0, bz0, tx1, topCenterY, tz1, bx1, 0, bz1);
-      pushFlatTri(pos, bx0, 0, bz0, tx0, topCenterY, tz0, tx1, topCenterY, tz1);
-      // Pyramidal cap facet
-      pushFlatTri(pos, tx0, topCenterY, tz0, tipX, tipY, tipZ, tx1, topCenterY, tz1);
-    }
+  for (const sp of spires) {
+    pushPointedQuartz(pos, col, { ...sp, cRoot, cMid, cTip });
   }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
   geo.computeVertexNormals();
   return geo;
 }

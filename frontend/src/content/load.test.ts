@@ -144,6 +144,145 @@ describe('loadContent', () => {
       'production',
     );
   });
+
+  it('derives sorted deduplicated capability tags and preserves requiresUnlock', () => {
+    const baseDb = loadContent();
+    expect(baseDb.units.byId('frontline_td:robot')?.tags).toEqual([
+      'frontline_td:kind.unit',
+      'frontline_td:move.ground',
+      'frontline_td:robot',
+      'frontline_td:role.combat',
+    ]);
+    expect(baseDb.units.byId('frontline_td:raider')?.tags).toEqual([
+      'frontline_td:kind.unit',
+      'frontline_td:move.ground',
+      'frontline_td:raider',
+      'frontline_td:role.combat',
+      'frontline_td:role.interceptor',
+    ]);
+    expect(baseDb.structures.byId('frontline_td:main_base')?.tags).toEqual([
+      'frontline_td:kind.structure',
+      'frontline_td:main_base',
+      'frontline_td:role.core',
+      'frontline_td:role.logistics',
+      'frontline_td:role.producer',
+    ]);
+    expect(baseDb.structures.byId('frontline_td:turret')?.tags).toEqual([
+      'frontline_td:cat.military',
+      'frontline_td:kind.structure',
+      'frontline_td:role.combat',
+      'frontline_td:role.turret',
+      'frontline_td:turret',
+    ]);
+    expect(baseDb.units.byId('frontline_td:robot')?.requiresUnlock).toBeUndefined();
+    expect(baseDb.structures.byId('frontline_td:turret')?.requiresUnlock).toBeUndefined();
+
+    const customUnits = [
+      {
+        id: contentId('frontline_td:custom_scout'),
+        speed: 2,
+        radius: 0.4,
+        movementClass: contentId('frontline_td:ground'),
+        hp: 30,
+        tags: [
+          contentId('frontline_td:zz_custom'),
+          contentId('frontline_td:kind.unit'),
+          contentId('frontline_td:aa_custom'),
+          contentId('frontline_td:aa_custom'),
+        ],
+        requiresUnlock: contentId('frontline_td:unlock.scout'),
+      },
+    ];
+    const customStructures = [
+      {
+        id: contentId('frontline_td:custom_node'),
+        footprint: { w: 2, h: 2 },
+        visual: { height: 1 },
+        node: { connect: 10, service: 4, vehicles: 2 },
+        build: {
+          cost: { 'frontline_td:material': 10 },
+          time: 1,
+          demolishTime: 1,
+          salvageBp: 5000,
+          category: 'logistics',
+        },
+        tags: [
+          contentId('frontline_td:zz_tag'),
+          contentId('frontline_td:role.logistics'),
+          contentId('frontline_td:aa_tag'),
+        ],
+        requiresUnlock: contentId('frontline_td:unlock.node'),
+      },
+      {
+        id: contentId('frontline_td:wall'),
+        footprint: { w: 1, h: 1 },
+        visual: { height: 1 },
+        hp: 500,
+        build: {
+          cost: { 'frontline_td:material': 5 },
+          time: 1,
+          demolishTime: 1,
+          salvageBp: 5000,
+          category: 'military',
+        },
+        tags: [contentId('frontline_td:role.wall')],
+      },
+      {
+        id: contentId('frontline_td:untagged_military'),
+        footprint: { w: 1, h: 1 },
+        visual: { height: 1 },
+        hp: 300,
+        build: {
+          cost: { 'frontline_td:material': 5 },
+          time: 1,
+          demolishTime: 1,
+          salvageBp: 5000,
+          category: 'military',
+        },
+      },
+    ];
+    const customDb = loadContent(sourceWith({ units: customUnits, structures: customStructures }));
+    const scout = customDb.units.byId('frontline_td:custom_scout');
+    expect(scout?.tags).toEqual([
+      'frontline_td:aa_custom',
+      'frontline_td:custom_scout',
+      'frontline_td:kind.unit',
+      'frontline_td:move.ground',
+      'frontline_td:zz_custom',
+    ]);
+    expect(scout?.requiresUnlock).toBe('frontline_td:unlock.scout');
+
+    const node = customDb.structures.byId('frontline_td:custom_node');
+    expect(node?.tags).toEqual([
+      'frontline_td:aa_tag',
+      'frontline_td:cat.logistics',
+      'frontline_td:custom_node',
+      'frontline_td:kind.structure',
+      'frontline_td:role.logistics',
+      'frontline_td:zz_tag',
+    ]);
+    expect(node?.requiresUnlock).toBe('frontline_td:unlock.node');
+
+    expect(customDb.structures.byId('frontline_td:wall')?.tags).toContain('frontline_td:role.wall');
+    expect(customDb.structures.byId('frontline_td:untagged_military')?.tags).not.toContain(
+      'frontline_td:role.wall',
+    );
+    expect(baseDb.structures.byId('frontline_td:robot_factory')?.tags).not.toContain(
+      'frontline_td:role.wall',
+    );
+    expect(baseDb.structures.byId('frontline_td:turret')?.tags).not.toContain(
+      'frontline_td:role.wall',
+    );
+    expect(baseDb.structures.byId('frontline_td:station')?.tags).not.toContain(
+      'frontline_td:role.wall',
+    );
+    expect(baseDb.structures.byId('frontline_td:supply_depot')?.tags).not.toContain(
+      'frontline_td:role.wall',
+    );
+    expect(baseDb.structures.byId('frontline_td:main_base')?.tags).not.toContain(
+      'frontline_td:role.wall',
+    );
+  });
 });
 
 describe('proto_01 outpost points (M5 batch A)', () => {

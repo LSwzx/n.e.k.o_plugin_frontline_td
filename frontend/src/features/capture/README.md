@@ -10,9 +10,9 @@ construction 在下一 tick 把废墟改建为工地。不改写任何 `Faction`
   注入 `VisibilityQuery`（默认全见），占领点圆心对观察者不可见时整行从快照隐藏；
   `captureRuinParts`（经 `app/` 注入 construction 的 `ruinParts`，镜像废墟
   身份使本模块不 import construction 内部）。
-- `protocol.ts`：`CapturePointsChannel`（`frontline_td:capture.points`，
-  handle、圆心、半径、owner、progressBp、leader、contested）；
-  `CaptureCompleted` 事件（可见性 `all`）。
+- `protocol.ts`：`CaptureSpeed`（`linear` 响应曲线，ADR 0067）；
+  `CapturePointsChannel`（`frontline_td:capture.points`，handle、圆心、半径、
+  owner、progressBp、leader、contested）；`CaptureCompleted` 事件（可见性 `all`）。
 - `content.ts`：结构的 `capture` 档案 schema（半径、占领 tick 数、重建工期）。
   导出全表见 [exports.md](../../../../docs/generated/exports.md) 与
   [contracts.md](../../../../docs/generated/contracts.md)。
@@ -29,8 +29,9 @@ construction 在下一 tick 把废墟改建为工地。不改写任何 `Faction`
 ## 不变量
 - 每个 `Capture` 实体按内容半径检查半径内的移动单位
   （`Mover + Position + Faction + InWorld`）。
-- 各阵营推进速率随圈内单位数量呈对数边际递减（定点运算保证确定性）；取最高与
-  次高速率之差作为净推进速率。
+- 维持每 tick 对数边际递减拉锯（定点运算保证确定性），各阵营占领速率按废墟
+  结构标签 `kind.tags` 经 `ctx.factionStat(faction, CaptureSpeed, ..., kind.tags)`
+  在阵营域缩放（ADR 0067）；取最高与次高速率之差作为净推进速率。
 - 无人时进度按总工期固定比例缓慢衰减，归零后 `owner` 清零；单方领先时若未归属
   或同属领先方则累加进度，若属落后方则先削减进度至零再翻转 `owner`；双方速率
   相等时停滞并置 `contested`。
@@ -48,3 +49,5 @@ construction 在下一 tick 把废墟改建为工地。不改写任何 `Faction`
   （跨模块共享用部件工厂注入，不互 import 内部）。
 - [ADR 0062](../../../../docs/adr/0062-client-contribution-registry.md)
   （场景层、检视器与小地图贡献）。
+- [ADR 0067](../../../../docs/adr/0067-global-stat-curves-modifier-and-unlock-domains.md)
+  （全局数值管线与按结构标签缩放的 `CaptureSpeed`）。

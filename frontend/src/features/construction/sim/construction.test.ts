@@ -1,7 +1,9 @@
 // Construction commands: placement validation, blueprint reservation,
 // activation, cancellation/demolition and the structures channel.
 import { describe, expect, it } from 'vitest';
-import type { SpawnInit } from '../../../kernel/index';
+import { loadContent, type ContentDb } from '../../../content/index';
+import { contentId } from '../../../core/index';
+import type { SimModule, SpawnInit } from '../../../kernel/index';
 import { ActivateCommand, CancelCommand, PlaceCommand } from '../protocol';
 import {
   BASE,
@@ -164,6 +166,97 @@ describe('construction.activate', () => {
     expect(ch.state[1]).toBe(1); // waiting
     expect(w.inspect(bp)?.waiting).toBe('not_connected');
     expect(w.terrain.blocked(40, 20)).toBe(false);
+  });
+
+  it('activates unlocked blueprints in a mixed batch while leaving locked ones unactivated', () => {
+    const db = loadContent();
+    const turret = db.structures.byId('frontline_td:turret');
+    const station = db.structures.byId('frontline_td:station');
+    if (turret === undefined || station === undefined) {
+      throw new Error('turret/station missing');
+    }
+    const gatedTurret = {
+      ...turret,
+      requiresUnlock: contentId('frontline_td:unlock.turret'),
+    };
+    const gatedDb: ContentDb = {
+      ...db,
+      structures: {
+        list: db.structures.list.map((s) => (s.id === turret.id ? gatedTurret : s)),
+        byId: (id) => (id === turret.id ? gatedTurret : db.structures.byId(id)),
+        byIndex: (idx) => (idx === turret.index ? gatedTurret : db.structures.byIndex(idx)),
+      },
+    };
+    let unlocked = true;
+    const unlockMod: SimModule = {
+      id: 'frontline_td:test.mixed_activate_unlock',
+      install(builder) {
+        const domain = builder.claimUnlockDomain('frontline_td:test.mixed_activate_dom');
+        builder.onStart((ctx) => {
+          ctx.setUnlockDomain(domain, F1, ['frontline_td:unlock.turret']);
+        });
+        builder.system({
+          id: 'frontline_td:test.mixed_activate_sync',
+          phase: 'command',
+          run(ctx) {
+            if (!unlocked) {
+              ctx.setUnlockDomain(domain, F1, []);
+            }
+          },
+        });
+      },
+    };
+    const w = makeWorld({
+      db: gatedDb,
+      rows: FLAT,
+      factions: [1, 2],
+      starts: [
+        {
+          faction: F1,
+          units: [],
+          stock: new Map([[MATERIAL, 200]]),
+          structures: [{ kind: BASE.index, x: 2, y: 2 }],
+        },
+      ],
+      extraModules: [unlockMod],
+    });
+    w.issue(PlaceCommand.type, { kind: turret.id, x: 10, y: 10, blueprint: true });
+    w.issue(PlaceCommand.type, { kind: station.id, x: 14, y: 10, blueprint: true });
+    run(w, 2);
+
+    const chBefore = w.structures();
+    const lockedBp = Number(
+      chBefore.handles[chBefore.x.findIndex((x, i) => x === 10 && chBefore.y[i] === 10)],
+    );
+    const unlockedBp = Number(
+      chBefore.handles[chBefore.x.findIndex((x, i) => x === 14 && chBefore.y[i] === 10)],
+    );
+
+    // Revoke turret unlock, then activate mixed batch [lockedBp, unlockedBp].
+    unlocked = false;
+    run(w, 1);
+    w.issue(ActivateCommand.type, { blueprints: [lockedBp, unlockedBp] });
+    run(w, 2);
+    expect(w.rejections()).toEqual([]);
+
+    const chMid = w.structures();
+    const lockedIdx = chMid.x.findIndex((x, i) => x === 10 && chMid.y[i] === 10);
+    const unlockedIdx = chMid.x.findIndex((x, i) => x === 14 && chMid.y[i] === 10);
+    expect(chMid.state[lockedIdx]).toBe(0); // stays unactivated blueprint
+    expect(chMid.state[unlockedIdx]).toBe(1); // activated waiting blueprint
+
+    // Next cycle converts only the unlocked blueprint into a site.
+    run(w, CYCLE + 2);
+    const chAfter = w.structures();
+    const lAfter = chAfter.x.findIndex((x, i) => x === 10 && chAfter.y[i] === 10);
+    const uAfter = chAfter.x.findIndex((x, i) => x === 14 && chAfter.y[i] === 10);
+    expect(chAfter.state[lAfter]).toBe(0);
+    expect(chAfter.state[uAfter]).toBe(2);
+
+    // All-locked batch still rejects 'locked'.
+    w.issue(ActivateCommand.type, { blueprints: [lockedBp] });
+    run(w, 2);
+    expect(w.rejections()).toEqual(['locked']);
   });
 });
 

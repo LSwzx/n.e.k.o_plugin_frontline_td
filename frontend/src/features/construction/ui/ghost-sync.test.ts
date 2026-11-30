@@ -5,7 +5,13 @@ import { resetClientState } from '../../../client/session';
 import type { SimClient, SnapshotPair } from '../../../client/sim-client';
 import { loadContent } from '../../../content/index';
 import { proto01 } from '../../../content/frontline_td/maps/proto_01';
-import { toFactionId, toTick, type Snapshot } from '../../../core/index';
+import {
+  FactionUnlocksChannel,
+  contentId,
+  toFactionId,
+  toTick,
+  type Snapshot,
+} from '../../../core/index';
 import { SERVICE_LAYER_ID } from '../../logistics/protocol';
 import { TERRAIN_HEIGHT_LAYER_ID, TERRAIN_SURFACE_LAYER_ID } from '../../terrain/protocol';
 import { computeGhostState, subscribeGhostSync } from './ghost-sync';
@@ -190,5 +196,55 @@ describe('computeGhostState & subscribeGhostSync', () => {
     unsub();
     push(snapshotWith({ [`${SERVICE_LAYER_ID}#${OBSERVER}`]: service }));
     expect(useInteractionStore.getState().ghost).toBeNull();
+  });
+
+  it('reports code "locked" when requiresUnlock is missing from FactionUnlocksChannel', () => {
+    const turret = db.structures.byId('frontline_td:turret');
+    if (turret === undefined) {
+      throw new Error('turret missing');
+    }
+    const gatedTurret = { ...turret, requiresUnlock: contentId('frontline_td:unlock.turret') };
+    const gatedDb = {
+      ...db,
+      structures: {
+        ...db.structures,
+        list: db.structures.list.map((s) => (s.id === turret.id ? gatedTurret : s)),
+        byId: (id: string) => (id === turret.id ? gatedTurret : db.structures.byId(id)),
+        byIndex: (idx: number) => (idx === turret.index ? gatedTurret : db.structures.byIndex(idx)),
+      },
+    };
+    const service = new Uint8Array(map.grid.width * map.grid.height).fill(1);
+    const lockedSnap: Snapshot = {
+      ...snapshotWith({ [`${SERVICE_LAYER_ID}#${OBSERVER}`]: service }),
+      channels: { [FactionUnlocksChannel.id]: { epoch: 1, unlocks: [] } },
+    };
+    const unlockedSnap: Snapshot = {
+      ...lockedSnap,
+      channels: {
+        [FactionUnlocksChannel.id]: { epoch: 2, unlocks: ['frontline_td:unlock.turret'] },
+      },
+    };
+
+    expect(
+      computeGhostState(
+        gatedDb,
+        map,
+        isHostile,
+        { kind: 'place', structureKindId: turret.id },
+        lockedSnap,
+        { x: 20, y: 40, valid: true },
+      ),
+    ).toEqual({ x: 19, y: 39, code: 'locked' });
+
+    expect(
+      computeGhostState(
+        gatedDb,
+        map,
+        isHostile,
+        { kind: 'place', structureKindId: turret.id },
+        unlockedSnap,
+        { x: 20, y: 40, valid: true },
+      )?.code,
+    ).not.toBe('locked');
   });
 });

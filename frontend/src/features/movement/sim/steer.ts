@@ -2,9 +2,9 @@
 // route chain, bounded rejoin, flow field with tier-0 fallback), apply
 // effective speed (stat × terrain × guide cap × slowdown), stall
 // contagion, then blend the previous velocity toward it (inertia).
-import type { EntityId } from '../../../core/index';
+import { MILLI, TICKS_PER_SECOND, type EntityId } from '../../../core/index';
 import type { ComponentWriter, SystemContext, WriteView } from '../../../kernel/index';
-import { defineStat } from '../../../kernel/index';
+import { MoveSpeed } from '../protocol';
 import type { PathingApi } from '../../pathing/sim/index';
 import { clearanceTierForRadius, type ClearanceTier } from '../../terrain/rules/index';
 import type { TerrainApi } from '../../terrain/sim/index';
@@ -21,10 +21,6 @@ import {
 import type { makeSeparate } from './separate';
 
 type SeparateApi = ReturnType<typeof makeSeparate>;
-
-// The movement speed stat: logistics' energy modifiers multiply it (ADR
-// 0025). With no modifiers stat() returns the base unchanged.
-export const MoveSpeed = defineStat('frontline_td:movement.speed');
 
 // Arrival hysteresis thresholds (ADR 0053): moving units enter hold inside
 // ARRIVAL_ENTER_DIST and only steer back when pushed beyond HOLD_DEADBAND_DIST.
@@ -158,6 +154,16 @@ function stopUnit(frame: SteerFrame, unit: SteerUnit): void {
   frame.vel.y[unit.id] = 0;
 }
 
+// Evaluate MoveSpeed in integer milli-cells/s and convert back to cells/tick.
+export function effectiveMoveSpeed(
+  ctx: SystemContext,
+  id: EntityId,
+  baseCellsPerTick: number,
+): number {
+  const baseMilliPerSec = Math.round(baseCellsPerTick * TICKS_PER_SECOND * MILLI);
+  return ctx.stat(MoveSpeed, id, baseMilliPerSec) / (TICKS_PER_SECOND * MILLI);
+}
+
 // Held unit (active === 2): deadband prevents separation oscillation;
 // steer smoothly back toward the slot when pushed outside it. Writes the
 // velocity directly.
@@ -172,7 +178,7 @@ function steerHolding(frame: SteerFrame, unit: SteerUnit): void {
   const scx = Math.min(maxScx, Math.max(0, Math.floor(px)));
   const scy = Math.min(maxScy, Math.max(0, Math.floor(py)));
   const maxSpeed =
-    ctx.stat(MoveSpeed, id as EntityId, unit.speed) * (terrain.speedBpAt(scx, scy) / 10000);
+    effectiveMoveSpeed(ctx, id as EntityId, unit.speed) * (terrain.speedBpAt(scx, scy) / 10000);
   const returnScale = Math.min(1, (dist - HOLD_DEADBAND_DIST) / SLOWDOWN_DIST);
   const effSpeed = Math.min(
     maxSpeed * (HOLD_RETURN_MIN + HOLD_RETURN_RANGE * returnScale),
@@ -292,7 +298,7 @@ function effectiveSpeed(frame: SteerFrame, unit: SteerUnit): number {
   const scx = Math.min(maxScx, Math.max(0, Math.floor(px)));
   const scy = Math.min(maxScy, Math.max(0, Math.floor(py)));
   const statSpeed =
-    ctx.stat(MoveSpeed, id as EntityId, unit.speed) * (terrain.speedBpAt(scx, scy) / 10000);
+    effectiveMoveSpeed(ctx, id as EntityId, unit.speed) * (terrain.speedBpAt(scx, scy) / 10000);
   const maxSpeed = unit.gCap > 0 && unit.gCap < statSpeed ? unit.gCap : statSpeed;
   return approaching && dist < SLOWDOWN_DIST
     ? Math.min(

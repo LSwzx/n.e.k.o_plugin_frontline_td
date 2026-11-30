@@ -298,6 +298,81 @@ test('secondary tools, Esc and right-click exit hierarchy, K/? key guide rail, a
   const topLeft = page.locator('[data-hud-slot="topLeft"]');
   await page.keyboard.press('Backquote');
   await expect(topLeft).toContainText('运行遥测');
+  const debugCardMetrics = await topLeft
+    .locator('section', { hasText: '运行遥测' })
+    .first()
+    .evaluate((section) => {
+      const style = getComputedStyle(section);
+      const cardRect = section.getBoundingClientRect();
+      const headerLeft = section.querySelector('header > div');
+      const titleRect = headerLeft?.children[0]?.getBoundingClientRect();
+      const badgeRect = headerLeft?.children[1]?.getBoundingClientRect();
+      return {
+        borderRadiusPx: parseFloat(style.borderTopLeftRadius),
+        backgroundColor: style.backgroundColor,
+        borderTopStyle: style.borderTopStyle,
+        cardRect: {
+          left: cardRect.left,
+          top: cardRect.top,
+          right: cardRect.right,
+          bottom: cardRect.bottom,
+        },
+        titleRect: titleRect
+          ? {
+              left: titleRect.left,
+              top: titleRect.top,
+              right: titleRect.right,
+              bottom: titleRect.bottom,
+            }
+          : null,
+        badgeRect: badgeRect
+          ? {
+              left: badgeRect.left,
+              top: badgeRect.top,
+              right: badgeRect.right,
+              bottom: badgeRect.bottom,
+            }
+          : null,
+      };
+    });
+  expect(debugCardMetrics.borderRadiusPx).toBeLessThanOrEqual(16);
+  expect(debugCardMetrics.backgroundColor).not.toBe('rgba(0, 0, 0, 0)');
+  expect(debugCardMetrics.borderTopStyle).toBe('solid');
+  expect(debugCardMetrics.titleRect).not.toBeNull();
+  expect(debugCardMetrics.badgeRect).not.toBeNull();
+  if (debugCardMetrics.titleRect !== null && debugCardMetrics.badgeRect !== null) {
+    for (const r of [debugCardMetrics.titleRect, debugCardMetrics.badgeRect]) {
+      expect(r.left).toBeGreaterThanOrEqual(debugCardMetrics.cardRect.left + 4);
+      expect(r.right).toBeLessThanOrEqual(debugCardMetrics.cardRect.right - 4);
+      expect(r.top).toBeGreaterThanOrEqual(debugCardMetrics.cardRect.top + 2);
+      expect(r.bottom).toBeLessThanOrEqual(debugCardMetrics.cardRect.bottom - 4);
+    }
+  }
+  const debugSection = topLeft.locator('section', { hasText: '运行遥测' }).first();
+  const readLiveRenderCounts = () =>
+    debugSection.evaluate((section) => {
+      const readMetric = (label: string): number => {
+        for (const row of section.querySelectorAll('div')) {
+          if (row.children.length === 2 && row.children[0]?.textContent.trim() === label) {
+            return Number(row.children[1]?.textContent.trim() ?? '0');
+          }
+        }
+        return 0;
+      };
+      return {
+        drawCalls: readMetric('Draw calls'),
+        triangles: readMetric('三角形数'),
+      };
+    });
+  await expect
+    .poll(
+      async () => {
+        const c = await readLiveRenderCounts();
+        return Math.min(c.drawCalls, c.triangles);
+      },
+      { timeout: 3_000 },
+    )
+    .toBeGreaterThan(0);
   await page.keyboard.press('Backquote');
   await expect(topLeft).not.toContainText('运行遥测');
 
@@ -681,6 +756,33 @@ test.describe('en-US HUD layout', () => {
 
     await assertHudBoundsAndNonOverlap(page, '800x600 [en-US] F3+road+inspector+debug+keyguide');
 
+    const roadBorderRadius = await bottomCenter
+      .locator('section')
+      .first()
+      .evaluate((el) => parseFloat(getComputedStyle(el).borderTopLeftRadius));
+    expect(roadBorderRadius).toBeLessThanOrEqual(16);
+
+    const stockLayout = await topRight
+      .locator('section')
+      .first()
+      .evaluate((el) => {
+        const panelRect = el.getBoundingClientRect();
+        const cargos = Array.from(el.querySelectorAll<HTMLElement>('[data-cargo]')).map((row) => {
+          const r = row.getBoundingClientRect();
+          return {
+            cargo: row.getAttribute('data-cargo'),
+            inBounds: r.left >= panelRect.left - 1 && r.right <= panelRect.right + 1,
+          };
+        });
+        return {
+          overflow: getComputedStyle(el).overflow,
+          cargos,
+        };
+      });
+    expect(stockLayout.overflow).toBe('visible');
+    expect(stockLayout.cargos.length).toBe(4);
+    expect(stockLayout.cargos.every((c) => c.inBounds)).toBe(true);
+
     expect(failures).toEqual([]);
   });
 
@@ -741,6 +843,105 @@ test.describe('en-US HUD layout', () => {
       };
     });
     expect(fit.ok, JSON.stringify(fit)).toBe(true);
+
+    expect(failures).toEqual([]);
+  });
+
+  test('800x600 ModifiersSection in InspectorPanel with DebugPanel and KeyGuideRail stays in-bounds and non-overlapping', async ({
+    page,
+  }) => {
+    const failures = collectFailures(page);
+    await page.setViewportSize({ width: 800, height: 600 });
+    await page.addInitScript(() => {
+      const OrigWorker = window.Worker;
+      class PatchedWorker extends OrigWorker {
+        override postMessage(
+          message: unknown,
+          transferOrOptions?: StructuredSerializeOptions | Transferable[],
+        ): void {
+          if (
+            typeof message === 'object' &&
+            message !== null &&
+            'kind' in message &&
+            message.kind === 'start' &&
+            'setup' in message
+          ) {
+            const setup = structuredClone(message.setup) as {
+              factions?: { id: number; carryIn?: { unlocks: string[]; modifiers?: unknown[] } }[];
+            };
+            const f1 = setup.factions?.find((f) => f.id === 1) ?? setup.factions?.[0];
+            if (f1 !== undefined) {
+              const existing = f1.carryIn?.modifiers ?? [];
+              f1.carryIn = {
+                unlocks: f1.carryIn?.unlocks ?? [],
+                modifiers: [
+                  ...existing,
+                  {
+                    stat: 'frontline_td:combat.max_health',
+                    op: 'rate_bp',
+                    value: 2500,
+                    source: 'frontline_td:tech.reinforced_hull',
+                  },
+                  {
+                    stat: 'frontline_td:combat.max_health',
+                    op: 'mult_bp',
+                    value: 1000,
+                    source: 'frontline_td:overclock',
+                  },
+                  {
+                    stat: 'frontline_td:construction.salvage_rate',
+                    op: 'rate_bp',
+                    value: 5000,
+                    source: 'frontline_td:tech.recycling',
+                  },
+                  {
+                    stat: 'frontline_td:logistics.cargo_capacity',
+                    op: 'rate_bp',
+                    value: 5000,
+                    source: 'frontline_td:tech.capacitors',
+                  },
+                ],
+              };
+            }
+            super.postMessage({ ...message, setup });
+            return;
+          }
+          if (transferOrOptions !== undefined) {
+            super.postMessage(message, transferOrOptions as StructuredSerializeOptions);
+          } else {
+            super.postMessage(message);
+          }
+        }
+      }
+      window.Worker = PatchedWorker;
+    });
+    await bootAndWaitForTick(page);
+
+    const topLeft = page.locator('[data-hud-slot="topLeft"]');
+    const middleLeft = page.locator('[data-hud-slot="middleLeft"]');
+    const bottomCenter = page.locator('[data-hud-slot="bottomCenter"]');
+    const bottomRight = page.locator('[data-hud-slot="bottomRight"]');
+
+    await page.keyboard.press('F2');
+    await expect(page.locator('[data-mode="build"]')).toBeVisible();
+    await expect(bottomCenter.getByRole('button', { name: /Turret/ })).toBeVisible();
+
+    // Box-select Main Base so InspectorPanel opens in bottomRight with ModifiersSection groups.
+    await page.mouse.move(800 * 0.35, 600 * 0.35);
+    await page.mouse.down();
+    await page.mouse.move(800 * 0.65, 600 * 0.72, { steps: 8 });
+    await page.mouse.up();
+    await expect(bottomRight).toContainText('Main Base');
+    await expect(bottomRight.locator('[class*="modGroup"]').first()).toBeVisible();
+    await expect(bottomRight.locator('[class*="modGroup"]')).toHaveCount(3);
+    await expect(bottomRight).toContainText('×');
+
+    await page.keyboard.press('Backquote');
+    await expect(topLeft).toContainText('TELEMETRY');
+    await page.keyboard.press('KeyK');
+    await expect(middleLeft).toContainText('Key guide');
+
+    await assertHudBoundsAndNonOverlap(page, '800x600 modifiers+inspector+debug+keyguide');
 
     expect(failures).toEqual([]);
   });

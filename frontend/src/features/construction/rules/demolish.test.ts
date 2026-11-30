@@ -1,12 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { loadContent, type ResolvedStructure } from '../../../content/index';
+import { FactionModifiersChannel, toFactionId, toTick, type Snapshot } from '../../../core/index';
 import {
+  BuildCost,
   STATE_BLUEPRINT,
   STATE_DEMOLISHING,
   STATE_OPERATIONAL,
   STATE_RUIN,
   STATE_SITE,
   STATE_WAITING,
+  SalvageRate,
   type ConstructionStructures,
   type RoadWorks,
 } from '../protocol';
@@ -27,7 +30,7 @@ const OUTPOST = must(DB.structures.byId('frontline_td:outpost'), 'outpost');
 const MATERIAL = must(DB.cargos.byId('frontline_td:material'), 'material').index;
 
 function makeStructures(
-  rows: { handle: number; kind: number; faction: number; state: number }[],
+  rows: { handle: number; kind: number; faction: number; state: number; paidCostBp?: number }[],
 ): ConstructionStructures {
   const n = rows.length;
   const out: ConstructionStructures = {
@@ -39,12 +42,14 @@ function makeStructures(
     state: new Uint8Array(n),
     progressBp: new Uint16Array(n),
     hpBp: new Uint16Array(n),
+    paidCostBp: new Uint32Array(n),
   };
   rows.forEach((r, i) => {
     out.handles[i] = r.handle;
     out.kind[i] = r.kind;
     out.faction[i] = r.faction;
     out.state[i] = r.state;
+    out.paidCostBp[i] = r.paidCostBp ?? 10000;
   });
   return out;
 }
@@ -100,6 +105,57 @@ describe('demolishRefund', () => {
     };
     // floorDiv(3 * 5000, 10000) = 1; floorDiv(1 * 5000, 10000) = 0 (filtered)
     expect(demolishRefund(custom)).toEqual([{ cargo: 2, milli: 1 }]);
+  });
+
+  it('scales maxPaid by BuildCost and salvage by SalvageRate (capped at maxPaid) when snapshot is supplied', () => {
+    const snap: Snapshot = {
+      tick: toTick(0),
+      observer: toFactionId(1),
+      channels: {
+        [FactionModifiersChannel.id]: {
+          epoch: 1,
+          byFaction: {
+            1: [
+              {
+                domain: 'test',
+                stat: BuildCost.id,
+                op: 'rate_bp',
+                value: -5000, // hyperbolic(-5000) -> 6000 bp (0.6x) => maxPaid = 12000
+                source: 'test:cost',
+                tags: ['frontline_td:cat.logistics'],
+                visibility: 'all',
+              },
+              {
+                domain: 'test',
+                stat: SalvageRate.id,
+                op: 'add',
+                value: 20000, // 6000 + 20000 = 26000, capped at maxPaid 12000
+                source: 'test:salvage',
+                tags: [],
+                visibility: 'all',
+              },
+            ],
+          },
+        },
+      },
+      events: [],
+      layers: {},
+      changedLayers: [],
+    };
+    expect(demolishRefund(STATION, snap, 1)).toEqual([{ cargo: MATERIAL, milli: 12000 }]);
+
+    const zeroSalvage: ResolvedStructure = {
+      ...STATION,
+      build: {
+        cost: [{ cargo: MATERIAL, milli: 20000 }],
+        timeTicks: 10,
+        demolishTicks: 10,
+        salvageBp: 0,
+        category: 'logistics',
+      },
+    };
+    // salvageBp = 0 + add 20000 => capped at maxPaid (12000).
+    expect(demolishRefund(zeroSalvage, snap, 1)).toEqual([{ cargo: MATERIAL, milli: 12000 }]);
   });
 });
 
@@ -176,5 +232,77 @@ describe('classifyCancelSelection', () => {
       operational: [],
       refunds: [],
     });
+  });
+
+  it('uses row paidCostBp directly and applies SalvageRate modifiers from snapshot to refunds', () => {
+    const structures = makeStructures([
+      { handle: 104, kind: STATION.index, faction: 1, state: STATE_OPERATIONAL, paidCostBp: 6000 },
+      { handle: 105, kind: STATION.index, faction: 1, state: STATE_OPERATIONAL, paidCostBp: 0 },
+    ]);
+    const snap: Snapshot = {
+      tick: toTick(0),
+      observer: toFactionId(1),
+      channels: {
+        [FactionModifiersChannel.id]: {
+          epoch: 1,
+          byFaction: {
+            1: [
+              {
+                domain: 'test',
+                stat: BuildCost.id,
+                op: 'rate_bp',
+                value: 10000, // current BuildCost is 2.0x, ignored for already-built rows
+                source: 'test:cost',
+                tags: [],
+                visibility: 'all',
+              },
+              {
+                domain: 'test',
+                stat: SalvageRate.id,
+                op: 'add',
+                value: 2000,
+                source: 'test:salvage',
+                tags: [],
+                visibility: 'all',
+              },
+            ],
+          },
+        },
+      },
+      events: [],
+      layers: {},
+      changedLayers: [],
+    };
+    const result = classifyCancelSelection(DB, structures, null, 1, [104, 105], snap);
+    // row 104: maxPaid = 20000 * 6000 / 10000 = 12000; baseSalvage = 6000; +2000 add = 8000.
+    // row 105 (free capture rebuild): paidCostBp = 0 -> maxPaid = 0 -> 0 refund.
+    expect(result.refunds).toEqual([{ cargo: MATERIAL, milli: 8000 }]);
+  });
+
+  it('clamps extreme BuildCost = 1_000_000 refunds with BigInt without i32 overflow', () => {
+    const hugeKind: ResolvedStructure = {
+      ...STATION,
+      index: 98,
+      build: {
+        cost: [{ cargo: MATERIAL, milli: 30_000_000 }],
+        timeTicks: 10,
+        demolishTicks: 10,
+        salvageBp: 5000,
+        category: 'logistics',
+      },
+    };
+    const fakeDb = {
+      ...DB,
+      structures: {
+        ...DB.structures,
+        byIndex: (idx: number) => (idx === 98 ? hugeKind : DB.structures.byIndex(idx)),
+      },
+    };
+    // 30_000 * 1_000_000 / 10_000 = 3_000_000_000 -> clamped to 2_000_000_000; 50% salvage = 1_000_000_000.
+    const structures = makeStructures([
+      { handle: 104, kind: 98, faction: 1, state: STATE_OPERATIONAL, paidCostBp: 1_000_000 },
+    ]);
+    const result = classifyCancelSelection(fakeDb, structures, null, 1, [104]);
+    expect(result.refunds).toEqual([{ cargo: MATERIAL, milli: 1_000_000_000 }]);
   });
 });

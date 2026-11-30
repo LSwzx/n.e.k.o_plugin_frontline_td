@@ -47,7 +47,7 @@ export const logisticsConfigSchema = s.object({
   }),
   // Energy slot below capacity × lowThresholdBp triggers the low modifier.
   lowThresholdBp: s.int({ min: 0, max: 10000 }),
-  // mul_bp value for the low-energy and empty-energy MoveSpeed modifiers.
+  // mult_bp value for the low-energy and empty-energy MoveSpeed modifiers.
   lowSpeedBp: s.int({ min: -10000, max: 0 }),
   emptySpeedBp: s.int({ min: -10000, max: 0 }),
   // Health bands: vehicles scale by factorBp when healthBp < aboveBp,

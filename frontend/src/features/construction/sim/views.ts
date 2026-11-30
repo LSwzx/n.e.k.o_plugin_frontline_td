@@ -3,13 +3,14 @@
 // only be inspected by the owner.
 import type { ContentDb } from '../../../content/index';
 import type { EntityId, FactionId } from '../../../core/index';
-import { floorDiv } from '../../../core/index';
+import { MILLI, floorDiv } from '../../../core/index';
 import type { SimBuilder, SystemContext, VisibilityQuery } from '../../../kernel/index';
 import { Faction, InWorld } from '../../../kernel/index';
 import { CARGO_SLOTS, CargoStore, sget } from '../../logistics/sim/index';
 import { SLOT_SITE } from '../../logistics/protocol';
 import { Position } from '../../movement/sim/index';
 import {
+  BuildCost,
   CONSTRUCTION_INSPECTOR_ID,
   SalvageChannel,
   StructuresChannel,
@@ -129,6 +130,7 @@ export function registerConstructionViews(
       state: new Uint8Array(n),
       progressBp: new Uint16Array(n),
       hpBp: new Uint16Array(n),
+      paidCostBp: new Uint32Array(n),
     };
     rows.forEach((r, i) => {
       out.handles[i] = Number(ctx.handleOf(r.id as EntityId) ?? 0);
@@ -137,19 +139,27 @@ export function registerConstructionViews(
       out.y[i] = r.y;
       out.faction[i] = ctx.has(Faction, r.id as EntityId) ? (fac.id[r.id] ?? 0) : 0;
       out.state[i] = r.state;
-      const total = cons.total[r.id] ?? 0;
+      const hasCons = ctx.has(Construction, r.id as EntityId);
+      const total = hasCons ? (cons.total[r.id] ?? 0) : 0;
+      const progress = hasCons ? (cons.progress[r.id] ?? 0) : 0;
       out.progressBp[i] =
         r.state === STATE_BLUEPRINT || r.state === STATE_WAITING || r.state === STATE_RUIN
           ? 0
           : r.state === STATE_OPERATIONAL || total <= 0
             ? 10000
-            : Math.min(10000, floorDiv((cons.progress[r.id] ?? 0) * 10000, total));
+            : Math.min(10000, floorDiv(progress * 10000, total));
       out.hpBp[i] =
         r.state === STATE_RUIN
           ? 0
           : r.state === STATE_BLUEPRINT || r.state === STATE_WAITING
             ? 10000
             : (healthBp?.(ctx, r.id) ?? 10000);
+      out.paidCostBp[i] =
+        r.state === STATE_BLUEPRINT || r.state === STATE_WAITING
+          ? ctx.factionStat(observer, BuildCost, 10000, db.structures.byIndex(r.kind)?.tags)
+          : r.state === STATE_RUIN
+            ? 0
+            : (st.paidCostBp[r.id] ?? 10000);
     });
     return out;
   });
@@ -187,7 +197,9 @@ export function registerConstructionViews(
       const activated = (bp.activated[id] ?? 0) === 1;
       const waiting =
         activated && kind !== undefined
-          ? buildBlocker(env, ctx, observer, kind, bp.x[id] ?? 0, bp.y[id] ?? 0, id)
+          ? !ctx.isUnlocked(observer, kind.requiresUnlock)
+            ? 'locked'
+            : buildBlocker(env, ctx, observer, kind, bp.x[id] ?? 0, bp.y[id] ?? 0, id)
           : null;
       return {
         state: activated ? STATE_NAMES[STATE_WAITING] : STATE_NAMES[STATE_BLUEPRINT],
@@ -205,16 +217,18 @@ export function registerConstructionViews(
     }
     const kind = db.structures.byIndex(st.kind[id] ?? 0);
     const state = structureStateOf(ctx, id);
-    const total = cons.total[id] ?? 0;
-    const progress = cons.progress[id] ?? 0;
-    const progressBp = total > 0 ? Math.min(10000, floorDiv(progress * 10000, total)) : 10000;
+    const hasCons = ctx.has(Construction, id);
+    const totalMilli = hasCons ? (cons.total[id] ?? 0) : 0;
+    const progressMilli = hasCons ? (cons.progress[id] ?? 0) : 0;
+    const progressBp =
+      totalMilli > 0 ? Math.min(10000, floorDiv(progressMilli * 10000, totalMilli)) : 10000;
     const base = {
       state: STATE_NAMES[state] ?? 'operational',
       kind: kind?.id ?? 'unknown',
       x: st.x[id] ?? 0,
       y: st.y[id] ?? 0,
-      progress,
-      total,
+      progress: floorDiv(progressMilli, MILLI),
+      total: floorDiv(totalMilli, MILLI),
       progressBp,
     };
     // Site: required vs delivered per build-cost cargo.

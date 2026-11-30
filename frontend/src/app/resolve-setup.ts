@@ -3,7 +3,7 @@
 import { loadContent } from '../content/load';
 import { basePackManifest } from '../content/packs';
 import type { FactionId } from '../core/index';
-import { toFactionId } from '../core/index';
+import { getStatDef, toFactionId } from '../core/index';
 import type { FactionStart, StartUnit } from '../features/units/sim/index';
 import type { Controller, QueuedController, SimConfig } from '../kernel/index';
 import { createQueuedController, createSimulation } from '../kernel/index';
@@ -57,6 +57,11 @@ export function resolveSetup(
   }
   const starts: FactionStart[] = [];
   for (const faction of setup.factions) {
+    for (const mod of faction.carryIn.modifiers ?? []) {
+      if (getStatDef(mod.stat) === undefined) {
+        return { error: `unknown stat '${mod.stat}'` };
+      }
+    }
     const units: StartUnit[] = [];
     for (const entry of faction.start?.units ?? []) {
       const unit = db.units.byId(entry.unit);
@@ -132,7 +137,12 @@ export function resolveSetup(
 
   const config: SimConfig = {
     seed: setup.seed,
-    factions: setup.factions.map((f) => ({ id: f.id })),
+    factions: setup.factions.map((f) => ({
+      id: f.id,
+      vision: f.vision ?? 'fog',
+      unlocks: f.carryIn.unlocks,
+      modifiers: f.carryIn.modifiers ?? [],
+    })),
     relations: setup.relations.map((r) => ({ a: r.a, b: r.b, relation: r.relation })),
     grid: { width: map.width, height: map.height },
     rngStreams: [...RNG_STREAMS],

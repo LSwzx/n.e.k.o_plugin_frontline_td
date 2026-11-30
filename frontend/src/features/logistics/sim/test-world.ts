@@ -3,7 +3,7 @@
 // Entities are spawned through the same parts factories the app injects.
 import type { ContentDb } from '../../../content/index';
 import { loadContent } from '../../../content/index';
-import type { EntityHandle } from '../../../core/index';
+import type { EntityHandle, FactionModifierInput } from '../../../core/index';
 import { contentId, toFactionId } from '../../../core/index';
 import { Faction, InWorld, createSimulation } from '../../../kernel/index';
 import type { SimConfig, SimModule, SpawnInit, SystemContext } from '../../../kernel/index';
@@ -35,6 +35,7 @@ const SURFACES: ResolvedSurface[] = [
 export interface SlotSpec {
   cargo: number;
   cap: number;
+  baseCap?: number;
   amt?: number;
   cls: number;
   flags?: number;
@@ -48,6 +49,7 @@ export function storeInit(slots: readonly SlotSpec[]): Record<string, number> {
   for (let i = 0; i < CARGO_SLOTS; i++) {
     const s = slots[i];
     v[`cargo${i}`] = s === undefined ? EMPTY_CARGO : s.cargo;
+    v[`baseCap${i}`] = s?.baseCap ?? s?.cap ?? 0;
     v[`cap${i}`] = s?.cap ?? 0;
     v[`amt${i}`] = s?.amt ?? 0;
     v[`cls${i}`] = s?.cls ?? 0;
@@ -121,6 +123,7 @@ interface WorldOpts {
   entities?: readonly TestEnt[];
   starts?: readonly LogisticsStart[];
   factions?: readonly number[];
+  factionModifiers?: ReadonlyMap<number, readonly FactionModifierInput[]>;
   relations?: SimConfig['relations'];
   healthBp?: number;
   onTick?: (ctx: SystemContext, handles: readonly EntityHandle[]) => void;
@@ -134,6 +137,7 @@ interface InspectSection {
     class: string;
     unmet: string;
     export: boolean;
+    site: boolean;
     fromReserve: boolean;
   }[];
   bottleneck: number;
@@ -198,7 +202,10 @@ export function buildWorld(opts: WorldOpts): BuiltWorld {
     },
   };
 
-  const factions = (opts.factions ?? [1]).map((f) => ({ id: toFactionId(f) }));
+  const factions = (opts.factions ?? [1]).map((f) => {
+    const mods = opts.factionModifiers?.get(f);
+    return mods !== undefined ? { id: toFactionId(f), modifiers: mods } : { id: toFactionId(f) };
+  });
   const config: SimConfig = {
     seed: 7,
     factions,

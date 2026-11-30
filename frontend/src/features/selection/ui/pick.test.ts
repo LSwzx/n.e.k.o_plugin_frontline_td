@@ -44,6 +44,7 @@ const ownDepot: ConstructionStructures = {
   state: Uint8Array.from([STATE_OPERATIONAL]),
   progressBp: new Uint16Array(1).fill(10000),
   hpBp: new Uint16Array(1).fill(10000),
+  paidCostBp: new Uint32Array(1).fill(10000),
 };
 
 describe('pickAt', () => {
@@ -153,6 +154,7 @@ describe('pickSubjectAt', () => {
       state: Uint8Array.from([STATE_OPERATIONAL, STATE_OPERATIONAL, STATE_RUIN]),
       progressBp: Uint16Array.from([10000, 10000, 0]),
       hpBp: Uint16Array.from([10000, 10000, 0]),
+      paidCostBp: Uint32Array.from([10000, 10000, 0]),
     };
     const snap = snapshot({ [StructuresChannel.id]: mixed });
     expect(pickSubjectAt(db, MAP_DIMS, snap, OBSERVER, new Map(), 10.5, 10.5)).toEqual({

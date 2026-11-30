@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { defineCommand, defineEvent, defineIntent, defineSnapshotChannel, s } from '../core/index';
+import {
+  defineCommand,
+  defineEvent,
+  defineIntent,
+  defineSnapshotChannel,
+  FactionModifiersChannel,
+  FactionUnlocksChannel,
+  s,
+} from '../core/index';
 import { defineComponent } from './components';
 import { defineGridLayer } from './layers';
 import { createSimulation } from './simulation';
@@ -114,9 +122,10 @@ describe('Simulation.describe manifest', () => {
     expect(a?.inspectors).toEqual(['frontline_td:mf.a.inspect']);
     expect(a?.probes).toEqual(['frontline_td:mf.a.probe']);
     expect(b?.commands).toEqual([]);
-    // The synthetic kernel module exposes kernel-owned probes.
+    // The synthetic kernel module exposes kernel-owned probes and reserved channels.
     const kernel = manifest.modules.find((m) => m.id === 'kernel');
     expect(kernel?.probes).toEqual(['frontline_td:kernel.entities', 'frontline_td:kernel.tick']);
+    expect(kernel?.channels).toEqual([FactionModifiersChannel.id, FactionUnlocksChannel.id].sort());
   });
 
   it('reports components with fields and writers', () => {

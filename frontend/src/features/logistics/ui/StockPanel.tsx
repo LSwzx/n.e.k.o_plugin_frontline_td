@@ -68,7 +68,7 @@ export function StockPanel({ ctx }: HudPanelProps) {
   })).filter((entry) => entry.reason !== 'none' && entry.count > 0);
 
   return (
-    <TacticalPanel tone="neutral" compact className={styles['panel']}>
+    <TacticalPanel tone="neutral" variant="frameless" compact className={styles['panel']}>
       <div className={styles['rows']}>
         {network.stock.map((milli, cargo) => {
           const id = db.cargos.byIndex(cargo)?.id ?? String(cargo);

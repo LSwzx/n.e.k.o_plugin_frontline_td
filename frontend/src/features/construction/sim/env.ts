@@ -18,6 +18,7 @@ export type StructurePartsFn = (
   y: number,
   phase: 'site' | 'complete',
   tick: number,
+  costScaleBp?: number,
 ) => SpawnInit;
 
 // Injected road-segment spawn parts (logistics site slots + FixedAttach,
@@ -83,7 +84,7 @@ export interface ConstructionEnv {
   logistics: LogisticsQueries;
   parts: readonly StructurePartsFn[];
   groundCls: number;
-  structureW: ComponentWriter<{ kind: 'u16'; x: 'u16'; y: 'u16' }>;
+  structureW: ComponentWriter<{ kind: 'u16'; x: 'u16'; y: 'u16'; paidCostBp: 'u32' }>;
   constructionW: ComponentWriter<{ progress: 'u32'; total: 'u32'; mode: 'u8' }>;
   blueprintW: ComponentWriter<{
     kind: 'u16';

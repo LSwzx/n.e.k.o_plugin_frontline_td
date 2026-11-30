@@ -40,31 +40,38 @@ describe('LogisticsSection & ModifiersSection markup (ADR 0066)', () => {
     expect(html).toContain('inspector.bottleneck_at(18,24)');
   });
 
-  it('formats mul_bp modifiers as signed percentages rather than raw multipliers', () => {
+  it('formats rate_bp and mult_bp modifiers cleanly without raw multipliers', () => {
     const html = renderToStaticMarkup(
       <ModifiersSection
         modifiers={[
-          { stat: 'move', source: 'frontline_td:logistics.energy_low', op: 'mul_bp', value: -7500 },
+          {
+            stat: 'move',
+            source: 'frontline_td:logistics.energy_low',
+            op: 'rate_bp',
+            value: -7500,
+          },
           {
             stat: 'move',
             source: 'frontline_td:logistics.energy_empty',
-            op: 'mul_bp',
+            op: 'mult_bp',
             value: -9000,
           },
           {
             stat: 'fire',
             source: 'frontline_td:logistics.power_out',
-            op: 'mul_bp',
+            op: 'mult_bp',
             value: -10000,
           },
-          { stat: 'fire', source: 'frontline_td:test.boost', op: 'mul_bp', value: 2500 },
+          { stat: 'fire', source: 'frontline_td:test.boost', op: 'rate_bp', value: 2500 },
+          { stat: 'fire', source: 'frontline_td:test.mult_boost', op: 'mult_bp', value: 2500 },
         ]}
       />,
     );
     expect(html).toContain('-75%');
-    expect(html).toContain('-90%');
-    expect(html).toContain('-100%');
+    expect(html).toContain('×10%');
+    expect(html).toContain('×0%');
     expect(html).toContain('+25%');
+    expect(html).toContain('×125%');
     expect(html).not.toContain('×-');
   });
 });

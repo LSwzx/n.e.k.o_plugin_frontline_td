@@ -67,6 +67,7 @@ function structures(rows: {
     state: Uint8Array.from(rows.state),
     progressBp: new Uint16Array(n),
     hpBp: new Uint16Array(n),
+    paidCostBp: new Uint32Array(n).fill(10000),
   };
 }
 

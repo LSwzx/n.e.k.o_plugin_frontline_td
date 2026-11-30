@@ -5,7 +5,7 @@
 import { loadContent } from '../../../content/index';
 import type { ContentDb } from '../../../content/index';
 import { contentId } from '../../../core/index';
-import type { FactionId } from '../../../core/index';
+import type { FactionId, FactionModifierInput } from '../../../core/index';
 import { toFactionId } from '../../../core/index';
 import { createSimulation } from '../../../kernel/index';
 import type { SimConfig, SimModule } from '../../../kernel/index';
@@ -60,6 +60,7 @@ export interface WorldOpts {
   // Extra sim modules (test killers etc.) appended after units.
   extra?: readonly SimModule[];
   omniscient?: ReadonlySet<number>;
+  modifiers?: Readonly<Record<number, readonly FactionModifierInput[]>>;
 }
 
 // Despawns the first mover at `tick`, running in cleanup — before the
@@ -127,7 +128,10 @@ export function makeWorld(opts: WorldOpts = {}) {
   ];
   const config: SimConfig = {
     seed: 7,
-    factions: [{ id: F1 }, { id: F2 }],
+    factions: [
+      { id: F1, ...(opts.modifiers?.[1] !== undefined ? { modifiers: opts.modifiers[1] } : {}) },
+      { id: F2, ...(opts.modifiers?.[2] !== undefined ? { modifiers: opts.modifiers[2] } : {}) },
+    ],
     relations: [{ a: F1, b: F2, relation: 'hostile' }],
     grid: { width: W, height: H },
     rngStreams: [],

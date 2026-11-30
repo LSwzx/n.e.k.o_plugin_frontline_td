@@ -20,6 +20,19 @@ const factionSchema = s.object({
   vision: s.optional(s.enumOf(['fog', 'omniscient'] as const)),
   carryIn: s.object({
     unlocks: s.array(s.contentId(), { maxLength: 512 }),
+    modifiers: s.optional(
+      s.array(
+        s.object({
+          stat: s.contentId(),
+          op: s.enumOf(['add', 'rate_bp', 'mult_bp'] as const),
+          value: s.int({ min: -1_000_000_000, max: 1_000_000_000 }),
+          source: s.contentId(),
+          tags: s.optional(s.array(s.contentId(), { maxLength: 32 })),
+          visibility: s.optional(s.enumOf(['all', 'faction'] as const)),
+        }),
+        { maxLength: 256 },
+      ),
+    ),
   }),
   // 开局状态 (ADR 0022): units placed on the map at match start.
   start: s.optional(

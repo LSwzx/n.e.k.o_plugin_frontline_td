@@ -187,7 +187,8 @@
     "capture_progress": "Capture {{pct}}%",
     "node_summary": "Node connect {{connect}} · service {{service}} · vehicles {{vehicles}}",
     "warehouse_tag": "Warehouse",
-    "bottleneck_at": "Bottleneck ({{x}}, {{y}})"
+    "bottleneck_at": "Bottleneck ({{x}}, {{y}})",
+    "waiting_locked": "Waiting: locked"
   },
   "surface": {
     "ground": "Ground",
@@ -260,6 +261,7 @@
     "invalid_order": "invalid priority order",
     "invalid_units": "invalid units",
     "no_squad": "no such squad",
+    "locked": "not unlocked",
     "none": "-"
   },
   "suggest": {
@@ -282,7 +284,8 @@
     "ready": "ready",
     "producing": "producing",
     "waiting_inputs": "waiting for inputs",
-    "output_full": "output full"
+    "output_full": "output full",
+    "locked": "not unlocked"
   },
   "class": {
     "lifeline": "lifeline",
@@ -294,6 +297,52 @@
     "energy_low": "low energy",
     "energy_empty": "out of energy",
     "power_out": "power offline"
+  },
+  "mod_scope": {
+    "faction": "faction"
+  },
+  "mod_curve": {
+    "linear": "linear",
+    "hyperbolic": "hyperbolic",
+    "log": "log",
+    "sigmoid": "sigmoid",
+    "tanh": "tanh"
+  },
+  "stat": {
+    "combat": {
+      "fire_rate": "Fire Rate",
+      "attack_damage": "Attack Damage",
+      "damage_taken": "Damage Taken",
+      "weapon_shot_cost": "Shot Cost",
+      "weapon_range": "Weapon Range",
+      "max_health": "Max Health"
+    },
+    "movement": {
+      "speed": "Move Speed"
+    },
+    "logistics": {
+      "vehicle_load": "Vehicle Load",
+      "supply_upkeep": "Supply Upkeep",
+      "cargo_capacity": "Cargo Capacity"
+    },
+    "construction": {
+      "build_speed": "Build Speed",
+      "build_cost": "Build Cost",
+      "salvage_rate": "Salvage Rate"
+    },
+    "production": {
+      "speed": "Production Speed"
+    },
+    "capture": {
+      "speed": "Capture Speed"
+    },
+    "vision": {
+      "range": "Vision Range"
+    },
+    "assault": {
+      "director_wave_cap": "Wave Cap",
+      "director_breather": "Wave Breather"
+    }
   },
   "stock": {
     "per_sec": "/s",

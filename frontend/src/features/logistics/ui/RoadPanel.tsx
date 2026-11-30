@@ -12,9 +12,21 @@ import type { SnapshotPair } from '../../../client/sim-client';
 import type { HudPanelProps } from '../../../ui/hud-panels';
 import { useSnapshotValue } from '../../../client/use-snapshot';
 import { localName } from '../../../content/index';
-import { TICKS_PER_SECOND, readChannel, readLayer } from '../../../core/index';
-import type { SerializableTypedArray } from '../../../core/index';
+import {
+  FactionModifiersChannel,
+  MILLI,
+  TICKS_PER_SECOND,
+  readChannel,
+  readLayer,
+  snapshotFactionStat,
+} from '../../../core/index';
+import type {
+  FactionModifiersSnapshot,
+  SerializableTypedArray,
+  Snapshot,
+} from '../../../core/index';
 import { ActionButton, TacticalPanel } from '../../../ui/kit/index';
+import { BuildCost, BuildSpeed, ROAD_SEGMENT_TAGS } from '../../construction/protocol';
 import { lowestBuildableRoadLevel } from '../content';
 import { LogisticsNetworkChannel, ROAD_LAYER_ID, type LogisticsNetwork } from '../protocol';
 import styles from './RoadPanel.module.css';
@@ -22,9 +34,14 @@ import { roadPreview, type RoadPreviewLink } from './road-preview';
 import { linkIndices } from './road-select';
 
 const ENTER_KBD = 'Enter';
+const BASIS_POINTS_ONE = 10000;
 
 interface RoadSnapshotSlice {
   tick: number;
+  observer: number;
+  snapshot: Snapshot | null;
+  modifiers: FactionModifiersSnapshot | null;
+  modifiersEpoch: number;
   network: LogisticsNetwork | null;
   road: SerializableTypedArray | null;
   sx: number;
@@ -34,18 +51,25 @@ interface RoadSnapshotSlice {
 function sameRoadSlice(a: RoadSnapshotSlice, b: RoadSnapshotSlice): boolean {
   return (
     a.tick === b.tick &&
+    a.observer === b.observer &&
+    a.modifiers === b.modifiers &&
+    a.modifiersEpoch === b.modifiersEpoch &&
     a.network === b.network &&
     a.road === b.road &&
     a.sx === b.sx &&
-    a.sy === b.sy
+    a.sy === b.sy &&
+    (a.snapshot === null) === (b.snapshot === null)
   );
 }
 
-export function RoadPanel({ ctx }: HudPanelProps) {
+function formatCargoUnits(milli: number): string {
+  return milli % MILLI === 0 ? String(milli / MILLI) : String(Number((milli / MILLI).toFixed(2)));
+}
+
+function RoadPanelConnected({ ctx }: HudPanelProps) {
   const { client, db } = ctx;
   const { t } = useTranslation();
   const router = useIntentRouter();
-  const mode = useInteractionStore((s) => s.mode);
   const tool = useInteractionStore((s) => s.tool);
   const selected = useRoadToolStore((s) => s.roadSel);
   const hovered = useRoadToolStore((s) => s.roadHover);
@@ -70,11 +94,16 @@ export function RoadPanel({ ctx }: HudPanelProps) {
 
   const selectRoadSlice = useCallback((pair: SnapshotPair): RoadSnapshotSlice => {
     const latest = pair.latest;
+    const modifiers = readChannel(latest, FactionModifiersChannel);
     const network = readChannel(latest, LogisticsNetworkChannel);
     const road = readLayer(latest, ROAD_LAYER_ID);
     const screen = cursorState.screen();
     return {
       tick: latest?.tick ?? -1,
+      observer: latest?.observer ?? 0,
+      snapshot: latest,
+      modifiers,
+      modifiersEpoch: modifiers?.epoch ?? 0,
       network,
       road,
       sx: screen.x,
@@ -83,10 +112,6 @@ export function RoadPanel({ ctx }: HudPanelProps) {
   }, []);
 
   const snap = useSnapshotValue(client, selectRoadSlice, sameRoadSlice, 200);
-
-  if (mode !== 'logistics') {
-    return null;
-  }
 
   const network = snap.network;
   const road = snap.road;
@@ -119,10 +144,33 @@ export function RoadPanel({ ctx }: HudPanelProps) {
     }
     const selectedLinks = new Set(linkIndices(network, selected));
     const p = roadPreview(links, selectedLinks, (cell) => road[cell] ?? 0, levelIndex, levelMult);
+    const costScaleBp = snapshotFactionStat(
+      snap.snapshot,
+      snap.observer,
+      BuildCost,
+      BASIS_POINTS_ONE,
+      ROAD_SEGMENT_TAGS,
+    );
+    const speedMilli = snapshotFactionStat(
+      snap.snapshot,
+      snap.observer,
+      BuildSpeed,
+      MILLI,
+      ROAD_SEGMENT_TAGS,
+    );
+    const rawScaledCost =
+      (BigInt(materialPerCell) * BigInt(p.cellsToPave) * BigInt(costScaleBp)) /
+      BigInt(BASIS_POINTS_ONE);
+    const scaledCostMilli = Number(
+      rawScaledCost > 2_000_000_000n ? 2_000_000_000n : rawScaledCost < 0n ? 0n : rawScaledCost,
+    );
     return {
       ...p,
-      material: Math.ceil((p.cellsToPave * materialPerCell) / 1000),
-      seconds: (p.cellsToPave * ticksPerCell) / TICKS_PER_SECOND,
+      material: formatCargoUnits(scaledCostMilli),
+      seconds:
+        speedMilli <= 0
+          ? null
+          : (p.cellsToPave * ticksPerCell * MILLI) / speedMilli / TICKS_PER_SECOND,
       cargoName: localName(cargo.id),
     };
   })();
@@ -172,7 +220,7 @@ export function RoadPanel({ ctx }: HudPanelProps) {
                 })}
               </span>
               <span className={styles['chip']}>
-                {t('road.time', { s: preview.seconds.toFixed(1) })}
+                {preview.seconds === null ? '—' : t('road.time', { s: preview.seconds.toFixed(1) })}
               </span>
             </div>
             <div className={styles['quotaGrid']}>
@@ -215,4 +263,12 @@ export function RoadPanel({ ctx }: HudPanelProps) {
       )}
     </>
   );
+}
+
+export function RoadPanel({ ctx }: HudPanelProps) {
+  const mode = useInteractionStore((s) => s.mode);
+  if (mode !== 'logistics') {
+    return null;
+  }
+  return <RoadPanelConnected ctx={ctx} />;
 }

@@ -287,6 +287,7 @@ export function ScatterLayer({ ctx }: SceneLayerProps) {
             raycast={NO_RAYCAST}
             args={[undefined, undefined, cap('ore')]}
             frustumCulled={false}
+            castShadow
             receiveShadow
             geometry={oreGeo}
             material={propMats.ore}

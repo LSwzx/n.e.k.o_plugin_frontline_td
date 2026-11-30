@@ -1,9 +1,11 @@
+import { hasComponent } from 'bitecs';
 import type { EntityHandle } from '../core/index';
 import { handleGeneration, handleId, packHandle } from '../core/index';
 import type { ComponentRef, ComponentStorage } from './components';
 import { ensureCapacity } from './components';
 import type { SimInternals } from './internals';
 import { ensureComponent, resolve } from './internals';
+import { isModifierRef, type ModifierRef } from './stats';
 
 // Deferred structural changes (key kernel rule): spawn/despawn/add/remove are
 // queued and applied at the end of the tick, after the last phase and before
@@ -109,6 +111,12 @@ export function queueDespawn(i: SimInternals, handle: EntityHandle): void {
   i.structural.push({ kind: 'despawn', handle });
 }
 
+function bumpModCount(i: SimInternals, ref: ModifierRef, delta: 1 | -1): void {
+  const idx = ref.stat.index;
+  const next = (i.activeEntityModCounts[idx] ?? 0) + delta;
+  i.activeEntityModCounts[idx] = next > 0 ? next : 0;
+}
+
 export function applyStructural(
   i: SimInternals,
   deps: {
@@ -120,17 +128,23 @@ export function applyStructural(
   if (i.structural.length === 0 && i.cancelledSpawns.size === 0) {
     return;
   }
+  let changed = false;
   for (const op of i.structural) {
     switch (op.kind) {
       case 'spawn': {
         if (i.cancelledSpawns.has(op.id)) {
           break;
         }
+        changed = true;
         i.pendingSpawns.delete(op.id);
         for (const [ref, values] of op.init) {
+          const already = hasComponent(i.world, op.id, ref);
           const storage = ensureComponent(i, ref);
           ensureCapacity(ref, storage, op.id + 1);
           deps.addMembership(op.id, ref);
+          if (!already && isModifierRef(ref)) {
+            bumpModCount(i, ref, 1);
+          }
           // Same zeroing as 'add': a recycled id can carry stale (in
           // DEV, poisoned) fields from its previous life.
           clearFields(storage, op.id);
@@ -155,7 +169,11 @@ export function applyStructural(
         if (id === null) {
           break;
         }
+        changed = true;
         for (const ref of i.componentDefs.values()) {
+          if (isModifierRef(ref) && hasComponent(i.world, id, ref)) {
+            bumpModCount(i, ref, -1);
+          }
           deps.removeMembership(id, ref);
           if (import.meta.env.DEV) {
             const storage = i.storages.get(ref);
@@ -173,9 +191,14 @@ export function applyStructural(
         if (id === null) {
           break;
         }
+        changed = true;
+        const had = hasComponent(i.world, id, op.writer.ref);
         const storage = ensureComponent(i, op.writer.ref);
         ensureCapacity(op.writer.ref, storage, id + 1);
         deps.addMembership(id, op.writer.ref);
+        if (!had && isModifierRef(op.writer.ref)) {
+          bumpModCount(i, op.writer.ref, 1);
+        }
         clearFields(storage, id);
         if (op.values !== undefined) {
           writeFieldValues(storage, id, op.values);
@@ -187,6 +210,13 @@ export function applyStructural(
         if (id === null) {
           break;
         }
+        if (!hasComponent(i.world, id, op.writer.ref)) {
+          break;
+        }
+        changed = true;
+        if (isModifierRef(op.writer.ref)) {
+          bumpModCount(i, op.writer.ref, -1);
+        }
         deps.removeMembership(id, op.writer.ref);
         if (import.meta.env.DEV) {
           const storage = i.storages.get(op.writer.ref);
@@ -197,6 +227,9 @@ export function applyStructural(
         break;
       }
     }
+  }
+  if (changed) {
+    i.structuralRevision += 1;
   }
   i.structural = [];
   i.queryCache.clear();

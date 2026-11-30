@@ -2,15 +2,9 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import {
-  ADR_DOMAINS,
-  checkComponentOwnership,
-  exportSurfaceFiles,
-  renderAdrIndex,
-  renderExports,
-  scanAdrs,
-} from './gen-index.ts';
-import type { AdrEntry } from './gen-index.ts';
+import { ADR_DOMAINS, renderAdrIndex, scanAdrs } from './gen-adr-index.ts';
+import type { AdrEntry } from './gen-adr-index.ts';
+import { checkComponentOwnership, exportSurfaceFiles, renderExports } from './gen-index.ts';
 
 let dir: string;
 let adrDir: string;

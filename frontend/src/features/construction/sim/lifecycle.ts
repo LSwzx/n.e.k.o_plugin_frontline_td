@@ -2,14 +2,14 @@
 // command: blueprint -> site conversion, site cancel refund and
 // demolition completion.
 import type { ContentDb } from '../../../content/index';
-import type { EntityHandle, FactionId } from '../../../core/index';
+import type { EntityHandle, EntityId, FactionId } from '../../../core/index';
 import type { SystemContext } from '../../../kernel/index';
 import { Faction } from '../../../kernel/index';
 import { Position } from '../../movement/sim/index';
+import { SalvageRate } from '../protocol';
 import { Blueprint, Structure } from './components';
 import type { ConstructionEnv } from './env';
 import { setFootprintBlocked } from './env';
-import { demolishRefund } from '../rules/index';
 import { removeBlueprint, siteRefund, spawnSalvage, spawnStructure } from './spawn';
 
 // Start a site's build for a blueprint: move its reservation to
@@ -34,6 +34,8 @@ export function startSite(
   spawnStructure(env, ctx, faction, kind, x, y, 'site');
 }
 
+const MAX_CARGO_MILLI = 2_000_000_000n;
+
 // Finish a demolition: free the footprint, spawn the salvage refund,
 // despawn the building.
 export function finishDemolition(
@@ -49,13 +51,20 @@ export function finishDemolition(
   const kind = db.structures.byIndex(st.kind[id] ?? 0);
   if (kind !== undefined) {
     setFootprintBlocked(env, kind, st.x[id] ?? 0, st.y[id] ?? 0, false);
-    spawnSalvage(
-      ctx,
-      (fac.id[id] ?? 0) as FactionId,
-      pos.x[id] ?? 0,
-      pos.y[id] ?? 0,
-      demolishRefund(kind),
-    );
+    const paidCostBp = st.paidCostBp[id] ?? 10000;
+    const salvageBp = kind.build?.salvageBp ?? 0;
+    const refunds = (kind.build?.cost ?? [])
+      .map((c) => {
+        const paidBig = (BigInt(c.milli) * BigInt(paidCostBp)) / 10000n;
+        const maxPaid = Number(
+          paidBig <= 0n ? 0n : paidBig >= MAX_CARGO_MILLI ? MAX_CARGO_MILLI : paidBig,
+        );
+        const baseSalvage = Number((BigInt(maxPaid) * BigInt(salvageBp)) / 10000n);
+        const scaled = ctx.stat(SalvageRate, id as EntityId, baseSalvage);
+        return { cargo: c.cargo, milli: Math.min(scaled, maxPaid) };
+      })
+      .filter((r) => r.milli > 0);
+    spawnSalvage(ctx, (fac.id[id] ?? 0) as FactionId, pos.x[id] ?? 0, pos.y[id] ?? 0, refunds);
   }
   ctx.despawn(handle);
 }

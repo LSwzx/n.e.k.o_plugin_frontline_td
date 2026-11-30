@@ -3,7 +3,7 @@
 // per ADR 0019/0020; fog arrives in M5, so all units are visible for now.
 import type { EntityHandle, EntityId, FactionId } from '../../../core/index';
 import type { ContentDb, ResolvedUnit } from '../../../content/index';
-import { Faction, InWorld } from '../../../kernel/index';
+import { Faction, InWorld, SubjectTags } from '../../../kernel/index';
 import type { SimModule, SpawnInit, SystemContext, VisibilityQuery } from '../../../kernel/index';
 import { MoveTarget, Mover, moverComponents, Position } from '../../movement/sim/index';
 import {
@@ -137,6 +137,7 @@ export function createUnitsModule(
                 [Faction, { id: start.faction }],
                 [InWorld],
                 [UnitKind, { kind: group.kind }],
+                [SubjectTags, { id: ctx.internTags(unit.tags) }],
                 ...moverComponents(
                   clearanceAnchorCenter(x, tier),
                   clearanceAnchorCenter(y, tier),
@@ -222,6 +223,7 @@ export function createUnitsModule(
                 [Faction, { id: p.faction }],
                 [InWorld],
                 [UnitKind, { kind: kind.index }],
+                [SubjectTags, { id: ctx.internTags(kind.tags) }],
                 ...moverComponents(
                   clearanceAnchorCenter(x, tier),
                   clearanceAnchorCenter(y, tier),

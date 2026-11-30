@@ -41,7 +41,7 @@ export function ThreatBanner({ ctx }: HudPanelProps) {
     return null;
   }
   return (
-    <TacticalPanel tone="danger" compact>
+    <TacticalPanel tone="danger" variant="capsule">
       <span className={styles['bannerTextDanger']}>
         {t('hud.threat', { count: threat.count, time: formatClock(threat.ticksLeft) })}
       </span>

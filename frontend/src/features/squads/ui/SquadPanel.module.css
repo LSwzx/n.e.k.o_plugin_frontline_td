@@ -1,6 +1,5 @@
 .panel {
   max-width: min(820px, 100%);
-  border-radius: var(--radius-panel);
   pointer-events: auto;
 }
 

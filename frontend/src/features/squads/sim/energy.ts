@@ -4,6 +4,7 @@
 // arrays unconditionally would return stale cargo data.
 import type { EntityId } from '../../../core/index';
 import type { SystemContext } from '../../../kernel/index';
+import { CargoCapacity } from '../../logistics/protocol';
 import { CARGO_SLOTS, CargoStore, sget } from '../../logistics/sim/index';
 
 // Mean energy bp over members that have a battery (an energy slot with
@@ -23,9 +24,16 @@ export function meanEnergyBp(
     let amt = 0;
     let cap = 0;
     for (let i = 0; i < CARGO_SLOTS; i++) {
-      if (sget(store, 'cargo', i, id) === energyCargo && sget(store, 'cap', i, id) > 0) {
-        amt += sget(store, 'amt', i, id);
-        cap += sget(store, 'cap', i, id);
+      if (sget(store, 'cargo', i, id) !== energyCargo) {
+        continue;
+      }
+      const baseCap = sget(store, 'baseCap', i, id);
+      const rawCap = sget(store, 'cap', i, id);
+      const liveCap =
+        baseCap > 0 ? Math.max(1, ctx.stat(CargoCapacity, id as EntityId, baseCap)) : rawCap;
+      if (liveCap > 0) {
+        amt += Math.min(sget(store, 'amt', i, id), liveCap);
+        cap += liveCap;
       }
     }
     if (cap > 0) {

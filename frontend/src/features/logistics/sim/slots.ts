@@ -10,6 +10,7 @@ export type ModWriter = ComponentWriter<{ value: 'i32' }>;
 
 const SLOT_FIELDS = {
   cargo: ['cargo0', 'cargo1', 'cargo2', 'cargo3'],
+  baseCap: ['baseCap0', 'baseCap1', 'baseCap2', 'baseCap3'],
   cap: ['cap0', 'cap1', 'cap2', 'cap3'],
   amt: ['amt0', 'amt1', 'amt2', 'amt3'],
   cls: ['cls0', 'cls1', 'cls2', 'cls3'],

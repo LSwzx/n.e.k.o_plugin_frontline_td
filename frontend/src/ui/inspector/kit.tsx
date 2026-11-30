@@ -2,7 +2,13 @@
 // tag section and small helpers every subject view reuses, plus the
 // panel's CSS module so moved views keep identical class names.
 import { useTranslation } from 'react-i18next';
-import type { Inspection } from '../../core/index';
+import {
+  formatModifierValue,
+  getStatDef,
+  summarizeStatModifiers,
+  type Inspection,
+  type InspectionModifierEntry,
+} from '../../core/index';
 import { ActionButton, cx } from '../kit/index';
 import styles from './InspectorPanel.module.css';
 
@@ -57,23 +63,94 @@ export function InspectorActions({
   );
 }
 
+type BadgeTone = 'ok' | 'warn' | 'neutral';
+
+function localStatKey(stat: string): string {
+  const sep = stat.indexOf(':');
+  return sep >= 0 ? stat.slice(sep + 1) : stat;
+}
+
+function modifierTone(value: number, lowerIsBetter: boolean): BadgeTone {
+  if (value === 0) return 'neutral';
+  const beneficial = lowerIsBetter ? value < 0 : value > 0;
+  return beneficial ? 'ok' : 'warn';
+}
+
+function summaryTone(beneficial: -1 | 0 | 1): BadgeTone {
+  if (beneficial > 0) return 'ok';
+  if (beneficial < 0) return 'warn';
+  return 'neutral';
+}
+
+function toneClass(tone: BadgeTone): string | undefined {
+  if (tone === 'ok') return styles['tagOk'];
+  if (tone === 'warn') return styles['tagWarn'];
+  return undefined;
+}
+
 export function ModifiersSection({ modifiers }: { modifiers: Inspection['modifiers'] }) {
   const { t } = useTranslation();
   if (modifiers.length === 0) return null;
+
+  const groups: { stat: string; entries: InspectionModifierEntry[] }[] = [];
+  const byStat = new Map<string, InspectionModifierEntry[]>();
+  for (const m of modifiers) {
+    let list = byStat.get(m.stat);
+    if (list === undefined) {
+      list = [];
+      byStat.set(m.stat, list);
+      groups.push({ stat: m.stat, entries: list });
+    }
+    list.push(m);
+  }
+
   return (
     <div className={styles['section']}>
-      <div className={styles['tagRow']}>
-        {modifiers.map((m, i) => {
-          const source = m.source.split('.').pop() ?? m.source;
-          const pct = Math.round(m.value / 100);
-          const val = m.op === 'mul_bp' ? `${pct >= 0 ? '+' : ''}${pct}%` : `+${m.value}`;
-          return (
-            <span key={i} className={cx(styles['tag'], styles['tagWarn'])}>
-              {`${t(`mod.${source}`, { defaultValue: source })} ${val}`}
-            </span>
-          );
-        })}
-      </div>
+      {groups.map((group) => {
+        const statDef = getStatDef(group.stat);
+        const statKey = localStatKey(group.stat);
+        const lowerIsBetter = statDef?.lowerIsBetter ?? false;
+        const isNonlinear = statDef !== undefined && statDef.curve.kind !== 'linear';
+        const showSummary = group.entries.length > 1 || isNonlinear;
+        const summary = showSummary ? summarizeStatModifiers(statDef, group.entries) : null;
+
+        return (
+          <div key={group.stat} className={styles['modGroup']}>
+            <div className={styles['modHeader']}>
+              <span className={styles['modStatLabel']}>
+                {t(`stat.${statKey}`, { defaultValue: statKey })}
+              </span>
+              {summary !== null && (
+                <span className={styles['modSummary']}>
+                  {isNonlinear && (
+                    <span className={styles['tag']}>
+                      {t(`mod_curve.${statDef.curve.kind}`, { defaultValue: statDef.curve.kind })}
+                    </span>
+                  )}
+                  <span className={cx(styles['tag'], toneClass(summaryTone(summary.beneficial)))}>
+                    {summary.text}
+                  </span>
+                </span>
+              )}
+            </div>
+            <div className={styles['tagRow']}>
+              {group.entries.map((m, i) => {
+                const localSource = localStatKey(m.source);
+                const source = localSource.split('.').pop() ?? localSource;
+                const sourceLabel = t(`mod.${source}`, { defaultValue: source });
+                const val = formatModifierValue(statDef, m.op, m.value);
+                const tone = toneClass(modifierTone(m.value, lowerIsBetter));
+                const scopePrefix = m.scope === 'faction' ? `${t('mod_scope.faction')} · ` : '';
+                return (
+                  <span key={i} className={cx(styles['tag'], tone)}>
+                    {`${scopePrefix}${sourceLabel} ${val}`}
+                  </span>
+                );
+              })}
+            </div>
+          </div>
+        );
+      })}
     </div>
   );
 }

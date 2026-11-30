@@ -1,7 +1,7 @@
 .panel {
-  width: 100%;
-  min-width: 228px;
-  max-width: min(296px, 100%);
+  width: auto;
+  max-width: 100%;
+  min-width: 0;
   pointer-events: auto;
 }
 
@@ -114,28 +114,14 @@
   justify-content: center;
 }
 
-@media (max-width: 960px) {
-  .panel {
-    min-width: 196px;
-  }
-}
-
-/* field skin: resources are a floating row of glyph + number + rate in
-   white with a soft shadow — no warehouse table chrome. The priority
+/* field skin: resources float via variant="frameless" as glyph + number +
+   rate in white with a soft shadow — no warehouse table chrome. The priority
    swap is a small round icon button; its text lives in the tooltip. */
-.panel {
-  min-width: 0;
-  border: none;
-  background: transparent;
-  box-shadow: none;
-  backdrop-filter: none;
-}
-
 .rows {
   flex-direction: row;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   justify-content: flex-end;
-  gap: var(--space-2);
+  gap: 2px var(--space-2);
 }
 
 /* Zero-rate badges add noise without information; hiding them keeps the

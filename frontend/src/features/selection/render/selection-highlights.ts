@@ -4,8 +4,9 @@
 import type { HoverSubject, PinnableSubject } from '../../../client/inspector-store';
 import type { SecondaryTool } from '../../../client/interaction-store';
 import type { ContentDb } from '../../../content/index';
-import { readChannel, readLayer } from '../../../core/index';
+import { readChannel, readLayer, snapshotFactionStat } from '../../../core/index';
 import type { Snapshot } from '../../../core/index';
+import { WeaponRange } from '../../combat/protocol';
 import {
   RoadWorksChannel,
   SalvageChannel,
@@ -357,7 +358,8 @@ export function collectSelectionHighlights(input: SelectionHighlightInput): {
     if (st.weapon !== undefined && st.weapon.range > 0) {
       const kind: HighlightCircle['kind'] =
         faction === observer || !isHostile(observer, faction) ? 'weapon_own' : 'weapon_hostile';
-      pushCircle(handle, cx, cy, st.weapon.range, kind);
+      const range = snapshotFactionStat(snapshot, faction, WeaponRange, st.weapon.range, st.tags);
+      pushCircle(handle, cx, cy, range, kind);
       emitted = true;
     }
     if (st.node !== undefined && faction === observer) {
@@ -393,13 +395,22 @@ export function collectSelectionHighlights(input: SelectionHighlightInput): {
         const row = indexOfHandle(denseUnits.handles, focus.handle);
         if (row !== -1) {
           const uDef = db.units.byIndex(denseUnits.kind[row] ?? 0);
-          if (uDef?.weapon !== undefined && uDef.weapon.range >= MIN_UNIT_RANGE_CIRCLE) {
+          if (uDef?.weapon !== undefined && uDef.weapon.range > 0) {
             const faction = denseUnits.faction[row] ?? uPos.faction;
-            const kind: HighlightCircle['kind'] =
-              faction === observer || !isHostile(observer, faction)
-                ? 'weapon_own'
-                : 'weapon_hostile';
-            pushCircle(focus.handle, uPos.x, uPos.y, uDef.weapon.range, kind);
+            const range = snapshotFactionStat(
+              snapshot,
+              faction,
+              WeaponRange,
+              uDef.weapon.range,
+              uDef.tags,
+            );
+            if (range >= MIN_UNIT_RANGE_CIRCLE) {
+              const kind: HighlightCircle['kind'] =
+                faction === observer || !isHostile(observer, faction)
+                  ? 'weapon_own'
+                  : 'weapon_hostile';
+              pushCircle(focus.handle, uPos.x, uPos.y, range, kind);
+            }
           }
         }
       }

@@ -3,10 +3,21 @@
 // snapshot's layers map as 'frontline_td:vision.state#<faction>'; the
 // channel lists remembered structures whose footprint is NOT currently
 // visible (columns mirror the structures channel).
-import { defineSnapshotChannel } from '../../core/index';
+import { defineSnapshotChannel, defineStat } from '../../core/index';
 
+// Effective sight radius in cells (logarithmic scaling around 10000 bp, floor-quantized, min 1, max 256).
+export const VisionRange = defineStat('frontline_td:vision.range', {
+  curve: { kind: 'log', scaleBp: 5000, pivotBp: 10000 },
+  min: 1,
+  max: 256,
+  quantize: 'floor',
+  displayUnit: 'raw',
+});
+
+// Per-faction fog grid layer id.
 export const VISION_STATE_LAYER_ID = 'frontline_td:vision.state';
 
+// Remembered non-own structure snapshot columns.
 export interface VisionMemory {
   handles: Float64Array;
   // Structure content index (as in the structures channel).
@@ -19,6 +30,7 @@ export interface VisionMemory {
   // Last recorded structures-channel state value.
   state: Uint8Array;
 }
+// Snapshot channel listing remembered structures whose footprint is not currently visible.
 export const VisionMemoryChannel = defineSnapshotChannel<VisionMemory>(
   'frontline_td:vision.memory',
 );

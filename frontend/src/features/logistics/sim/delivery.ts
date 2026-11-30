@@ -50,7 +50,7 @@ export function pathAllocationCap(
   red: readonly number[],
   path: readonly { payer: number; link: number }[],
   attach: Attach,
-  vehicleLoadMilli: number,
+  nodeLoads: readonly number[],
   dirt: number,
 ): { capQ: number; bneck: number; intercepted: boolean } {
   let capQ = INF;
@@ -63,7 +63,7 @@ export function pathAllocationCap(
     }
     // Cap this allocation at the payer's remaining budget share AND
     // the link's remaining intercepted volume for the cycle.
-    const payerQ = qMax(flow.budgets[payer] ?? 0, l.cost, vehicleLoadMilli, l.m);
+    const payerQ = qMax(flow.budgets[payer] ?? 0, l.cost, nodeLoads[payer] ?? 1, l.m);
     const linkLeft = Math.max(0, (capDir[link] ?? 0) - (flow.vol[link] ?? 0));
     const qm = Math.min(payerQ, linkLeft);
     if (qm < capQ) {
@@ -73,7 +73,12 @@ export function pathAllocationCap(
     }
   }
   if (attach.lastMile > 0) {
-    const qm = qMax(flow.budgets[attach.node] ?? 0, attach.lastMile, vehicleLoadMilli, dirt);
+    const qm = qMax(
+      flow.budgets[attach.node] ?? 0,
+      attach.lastMile,
+      nodeLoads[attach.node] ?? 1,
+      dirt,
+    );
     if (qm < capQ) {
       capQ = qm;
       bneck = attach.node;
@@ -94,11 +99,12 @@ export function deliverDemandToTarget(
   outF: DirFlow,
   capOut: readonly number[],
   red: readonly number[],
+  nodeLoads: readonly number[],
   d: Demand,
   attaches: readonly Attach[],
   targetAmt: number,
 ): DeliveryFailure {
-  const { cfg, dirt } = env;
+  const { dirt } = env;
   let failure: DeliveryFailure = { unmet: UNMET_NONE, bottleneckId: 0 };
   let need = targetAmt - sget(store, 'amt', d.slot, d.id);
   if (need <= 0) {
@@ -156,7 +162,7 @@ export function deliverDemandToTarget(
         red,
         path,
         attach,
-        cfg.vehicleLoadMilli,
+        nodeLoads,
         dirt,
       );
       const q = Math.min(need, capQ, state.stock[d.cargo] ?? 0);
@@ -176,13 +182,13 @@ export function deliverDemandToTarget(
         if (l === undefined) {
           continue;
         }
-        chargeLink(outF, fullB, payer, link, travelCost(l.cost, q, cfg.vehicleLoadMilli, l.m), q);
+        chargeLink(outF, fullB, payer, link, travelCost(l.cost, q, nodeLoads[payer] ?? 1, l.m), q);
       }
       if (attach.lastMile > 0) {
         chargeLastMile(
           outF,
           attach.node,
-          travelCost(attach.lastMile, q, cfg.vehicleLoadMilli, dirt),
+          travelCost(attach.lastMile, q, nodeLoads[attach.node] ?? 1, dirt),
         );
       }
     }
@@ -213,7 +219,7 @@ export function deliverDemandToTarget(
       }
       const qm =
         attach.lastMile > 0
-          ? qMax(outF.budgets[attach.node] ?? 0, attach.lastMile, cfg.vehicleLoadMilli, dirt)
+          ? qMax(outF.budgets[attach.node] ?? 0, attach.lastMile, nodeLoads[attach.node] ?? 1, dirt)
           : INF;
       const q2 = Math.min(need, avail, qm);
       if (q2 <= 0) {
@@ -227,7 +233,7 @@ export function deliverDemandToTarget(
         chargeLastMile(
           outF,
           attach.node,
-          travelCost(attach.lastMile, q2, cfg.vehicleLoadMilli, dirt),
+          travelCost(attach.lastMile, q2, nodeLoads[attach.node] ?? 1, dirt),
         );
       }
       need -= q2;

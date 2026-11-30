@@ -3,7 +3,7 @@
 // and demolish commands ignore it — and a completed capture turns it
 // into a fresh site for the captor with rebuildTicks as its total.
 import { describe, expect, it } from 'vitest';
-import { loadContent } from '../../../content/index';
+import { loadContent, type ContentDb } from '../../../content/index';
 import { MILLI, toFactionId } from '../../../core/index';
 import type { SimModule } from '../../../kernel/index';
 import { captureRuinParts, createCaptureModule } from '../../capture/sim/index';
@@ -17,10 +17,11 @@ import {
   STATE_OPERATIONAL,
   STATE_RUIN,
   STATE_SITE,
+  SalvageRate,
 } from '../protocol';
 import type { ConstructionStructures } from '../protocol';
 import { Structure } from './components';
-import { F1, F2, makeWorld, moverInit, run } from './test-world';
+import { F1, F2, MATERIAL, makeWorld, moverInit, run } from './test-world';
 import { must } from '../../../testing/index';
 
 const DB = loadContent();
@@ -187,6 +188,79 @@ describe('ruins (M5 batch A)', () => {
     i = outpostRow(rows);
     expect(rows.state[i]).toBe(STATE_OPERATIONAL);
     expect(rows.faction[i]).toBe(2);
+  });
+
+  it('capture_rebuild spawns a free site (paidCostBp = 0) even when the structure also defines build cost', () => {
+    const buildableOutpost = {
+      ...OUTPOST,
+      build: {
+        cost: [{ cargo: MATERIAL, milli: 20_000 }],
+        timeTicks: 100,
+        demolishTicks: 1,
+        salvageBp: 5000,
+        category: 'logistics' as const,
+      },
+    };
+    const customDb: ContentDb = {
+      ...DB,
+      structures: {
+        list: DB.structures.list.map((s) => (s.id === OUTPOST.id ? buildableOutpost : s)),
+        byId: (id) => (id === OUTPOST.id ? buildableOutpost : DB.structures.byId(id)),
+        byIndex: (idx) => (idx === OUTPOST.index ? buildableOutpost : DB.structures.byIndex(idx)),
+      },
+    };
+    const salvageBuffMod: SimModule = {
+      id: 'frontline_td:test.capture_salvage_buff',
+      install(builder) {
+        const dom = builder.claimModifierDomain('frontline_td:test.capture_salvage_dom');
+        builder.onStart((ctx) => {
+          ctx.setModifierDomain(dom, F1, [
+            {
+              stat: SalvageRate.id,
+              op: 'add',
+              value: 10_000,
+              source: 'frontline_td:test.salvage_add',
+            },
+          ]);
+        });
+      },
+    };
+    const w = makeWorld({
+      db: customDb,
+      rows: ROWS,
+      factions: [1, 2],
+      relations: [{ a: 1, b: 2, relation: 'hostile' }],
+      structureParts: [combatStructureParts],
+      ruinParts: [captureRuinParts],
+      extraModules: [
+        createCombatModule(),
+        createCaptureModule(customDb),
+        killer(OUTPOST.index),
+        salvageBuffMod,
+      ],
+      starts: [outpostStart(2, 5, 5)],
+      entities: [{ parts: moverInit(6.5, 6.5), faction: 1 }],
+    });
+
+    run(w, 650);
+    let rows = w.structures(F1);
+    let i = outpostRow(rows);
+    expect(rows.state[i]).toBe(STATE_SITE);
+    expect(rows.paidCostBp[i]).toBe(0);
+    const siteInsp = w.inspect(rows.handles[i] ?? 0, F1);
+    expect(siteInsp?.total).toBe(REBUILD);
+    expect(siteInsp?.slots?.[0]?.required ?? 0).toBe(0);
+
+    // Completes without needing material deliveries, keeps paidCostBp = 0, and yields 0 salvage on demolish.
+    run(w, REBUILD + 20);
+    rows = w.structures(F1);
+    i = outpostRow(rows);
+    expect(rows.state[i]).toBe(STATE_OPERATIONAL);
+    expect(rows.paidCostBp[i]).toBe(0);
+
+    w.issue(CancelCommand.type, { targets: [rows.handles[i] ?? 0] }, F1);
+    run(w, 5);
+    expect(w.salvage(F1).handles.length).toBe(0);
   });
 });
 

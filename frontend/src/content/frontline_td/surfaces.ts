@@ -43,7 +43,7 @@ export const surfaces: readonly SurfaceContent[] = [
     id: contentId('frontline_td:ore_field'),
     costs: { 'frontline_td:ground': 10 },
     speedBp: 10000,
-    color: '#8a7a3c',
+    color: '#b88934',
     deposit: contentId('frontline_td:ore'),
     visual: 'ore',
   },

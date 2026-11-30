@@ -1,7 +1,14 @@
 import { addComponent, addEntity, getEntityComponents, removeEntity } from 'bitecs';
-import type { CommandEnvelope, EntityHandle, Serializable } from '../core/index';
+import type {
+  CommandEnvelope,
+  EntityHandle,
+  FactionModifierEntry,
+  Serializable,
+} from '../core/index';
 import type { ComponentRef } from './components';
 import { COMPONENT_REGISTRY, ensureCapacity } from './components';
+import { SubjectTags } from './contracts';
+import { rebuildActiveDomainStatMask, rebuildActiveEntityModCounts } from './domains';
 import { LAYER_REGISTRY } from './layers';
 import type {
   ChannelState,
@@ -11,6 +18,15 @@ import type {
   SimInternals,
 } from './internals';
 import { ensureComponent, ensureLayer } from './internals';
+import {
+  ensureGenerationsCapacity,
+  restoreModifierDomains,
+  restoreTagSets,
+  restoreUnlockDomains,
+  validateEntitySave,
+  validateSaveHeader,
+  type EntitySave,
+} from './validate-save';
 
 type Dict = Record<string, Serializable>;
 
@@ -19,13 +35,6 @@ type Dict = Record<string, Serializable>;
 // aliveCount and recycling reads dense[aliveCount]), so only the alive SET
 // and the ordered free list are state. This keeps the save decoupled from
 // bitecs' live-order internals.
-type EntitySave = {
-  maxId: number;
-  alive: number[]; // sorted ascending
-  free: number[]; // dense[aliveCount..] in order
-  generations: number[];
-  data: Record<string, Record<string, Record<string, number>>>;
-};
 
 // serialize() must be called at a tick boundary: the structural queue is
 // empty there by construction; anything else is a bug.
@@ -99,10 +108,57 @@ export function serializeState(i: SimInternals): Serializable {
     }
   }
 
+  const modifierDomains: Dict = {};
+  for (const domainId of [...i.modifierDomains.keys()].sort()) {
+    const domainMap = i.modifierDomains.get(domainId);
+    if (domainMap === undefined) {
+      continue;
+    }
+    const byFaction: Dict = {};
+    for (const faction of [...domainMap.keys()].sort((a, b) => a - b)) {
+      const entries = domainMap.get(faction);
+      if (entries === undefined) {
+        continue;
+      }
+      byFaction[String(faction)] = entries.map((entry) => ({
+        domain: entry.domain,
+        stat: entry.stat,
+        op: entry.op,
+        value: entry.value,
+        source: entry.source,
+        tags: [...entry.tags],
+        visibility: entry.visibility,
+      }));
+    }
+    modifierDomains[domainId] = byFaction;
+  }
+
+  const unlockDomains: Dict = {};
+  for (const domainId of [...i.unlockDomains.keys()].sort()) {
+    const domainMap = i.unlockDomains.get(domainId);
+    if (domainMap === undefined) {
+      continue;
+    }
+    const byFaction: Dict = {};
+    for (const faction of [...domainMap.keys()].sort((a, b) => a - b)) {
+      const ids = domainMap.get(faction);
+      if (ids === undefined) {
+        continue;
+      }
+      byFaction[String(faction)] = [...ids];
+    }
+    unlockDomains[domainId] = byFaction;
+  }
+
   return {
     format: 1,
     tick: i.tick,
     entities,
+    tagSets: i.tagSets.map((tags) => [...tags]),
+    modifierEpoch: i.modifierEpoch,
+    unlockEpoch: i.unlockEpoch,
+    modifierDomains,
+    unlockDomains,
     channels,
     tickEvents: i.tickEvents.map((event) => ({
       type: event.type,
@@ -189,10 +245,16 @@ function copyEnvelope(envelope: CommandEnvelope): {
 // - During the `format: 1` prototype phase (ADR 0022, ADR 0023), saves are pinned
 //   to the current build's schemas rather than carrying dead migration tables.
 export function restoreState(i: SimInternals, raw: Serializable): void {
+  validateSaveHeader(raw);
   const state = raw as unknown as {
     format: number;
     tick: number;
     entities: EntitySave;
+    tagSets: string[][];
+    modifierEpoch: number;
+    unlockEpoch: number;
+    modifierDomains: Record<string, Record<string, FactionModifierEntry[]>>;
+    unlockDomains: Record<string, Record<string, string[]>>;
     channels: Record<
       string,
       {
@@ -215,15 +277,25 @@ export function restoreState(i: SimInternals, raw: Serializable): void {
     moduleStates: Record<string, Serializable>;
     controllerStates?: Record<string, Serializable>;
   };
-  if (state.format !== 1) {
-    throw new Error(`unsupported save format ${state.format}`);
-  }
   i.tick = state.tick;
+
+  restoreTagSets(i, state.tagSets);
+  i.modifierEpoch = state.modifierEpoch;
+  i.unlockEpoch = state.unlockEpoch;
+  const knownFactions = new Set<number>(i.factionList);
+  restoreModifierDomains(i, state.modifierDomains, knownFactions);
+  // Rebuild mask immediately after restoring modifierDomains so module/controller
+  // load hooks that evaluate stats see the active domain mask.
+  rebuildActiveDomainStatMask(i);
+  restoreUnlockDomains(i, state.unlockDomains, knownFactions);
+  i.statBucketCache.clear();
+  i.factionModifiersSnapshotCache.clear();
+  i.factionUnlocksSnapshotCache.clear();
 
   // Reproduce bitecs entity-index recycling: allocate ids 1..maxId, then
   // remove the dead ids in REVERSE saved free-list order so each lands back
   // at the new aliveCount (dense[aliveCount + k] === free[k]).
-  const saved = state.entities;
+  const saved = validateEntitySave(state.entities);
   for (let n = 0; n < saved.maxId; n++) {
     addEntity(i.world);
   }
@@ -242,6 +314,7 @@ export function restoreState(i: SimInternals, raw: Serializable): void {
   ) {
     throw new Error('entity index reconstruction failed: free/alive sets do not match the save');
   }
+  ensureGenerationsCapacity(i, saved.generations.length);
   for (let id = 0; id < saved.generations.length; id++) {
     i.generations[id] = saved.generations[id] ?? 0;
   }
@@ -255,6 +328,12 @@ export function restoreState(i: SimInternals, raw: Serializable): void {
       if (ref === undefined) {
         throw new Error(`save references unknown component '${refId}'`);
       }
+      if (ref === SubjectTags) {
+        const tagSetId = values['id'] ?? 0;
+        if (!Number.isInteger(tagSetId) || tagSetId < 0 || tagSetId >= i.tagSets.length) {
+          throw new RangeError(`save entity ${id} references out-of-range tagSetId ${tagSetId}`);
+        }
+      }
       const storage = ensureComponent(i, ref);
       ensureCapacity(ref, storage, id + 1);
       addComponent(i.world, id, ref);
@@ -267,6 +346,7 @@ export function restoreState(i: SimInternals, raw: Serializable): void {
       }
     }
   }
+  rebuildActiveEntityModCounts(i);
 
   for (const [type, saved_channel] of Object.entries(state.channels)) {
     const channel: ChannelState = {

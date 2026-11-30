@@ -47,7 +47,7 @@ export interface LogisticsEnv {
   healthBp: (ctx: SystemContext, id: EntityId) => number;
   hasWeapon: (ctx: SystemContext, id: EntityId) => boolean;
   cargoW: ComponentWriter<CargoFields>;
-  siteW: ComponentWriter<{ kind: 'u16' }>;
+  siteW: ComponentWriter<{ kind: 'u16'; converted: 'u8' }>;
   lowW: ModWriter;
   emptyW: ModWriter;
   powerOutW: ModWriter;
@@ -56,6 +56,8 @@ export interface LogisticsEnv {
   topos: Map<number, FactionTopo>;
   // Node entity ids behind each faction's topology (change detection).
   topoNodeIds: Map<number, number[]>;
+  // Pure in-memory post-restore hydration for views/queries before the next cycle.
+  ensureToposHydrated(ctx: SystemContext): void;
   stateOf(faction: number): FactionState;
   attachOf(
     ctx: SystemContext,

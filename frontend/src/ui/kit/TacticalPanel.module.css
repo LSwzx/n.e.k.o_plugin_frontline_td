@@ -77,22 +77,29 @@
   line-height: 1.45;
 }
 
-/* Compact strips (clock bar, banners, selection badge) are capsules. */
-.compact {
-  border-radius: 999px;
-}
-
-.compact .body {
+/* Compact padding only (radius belongs to `variant`). Zero specificity on
+   `.body` keeps caller `bodyClassName` padding overrides order-independent. */
+:where(.compact) .body {
   padding: var(--space-2);
 }
 
-/* Low-intrusion slots: the mode-switcher panel disappears — tabs float
-   on the world (light pill = current, white text = rest). */
-:global([data-hud-slot='topLeft']) .panel {
+/* Single-line strips (clock bar, banners, selection badge) are capsules. */
+.variant-capsule {
+  border-radius: var(--radius-btn);
+}
+
+:where(.variant-capsule) .body {
+  padding: var(--space-2);
+}
+
+/* Floating wrapper: no outer card chrome and unclipped overflow. */
+.variant-frameless {
   border: none;
+  border-radius: 0;
   background: transparent;
   box-shadow: none;
   backdrop-filter: none;
+  overflow: visible;
 }
 
 /* The top-centre context hint (tone-mode) is a light capsule with dark

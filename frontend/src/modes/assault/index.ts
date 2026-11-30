@@ -16,6 +16,7 @@ import { createVictoryModule } from './victory';
 import { createAssaultProbesModule } from './probes';
 import { createTraitsModule } from '../../features/traits/sim/index';
 
+// Mode-wiring context passed to assaultModules by src/app/.
 export interface AssaultModeContext {
   db: ContentDb;
   map: ResolvedMap;
@@ -27,6 +28,8 @@ export interface AssaultModeContext {
 // content bug, not something to degrade around silently.
 const REWARD_CARGO_ID = 'frontline_td:material';
 
+// Create the assault mode sim modules (victory checks, match probes and the
+// per-layer trait offers the director schedules).
 export function assaultModules(ctx: AssaultModeContext, options: VictoryOptions = {}): SimModule[] {
   const rewardCargo = ctx.db.cargos.byId(REWARD_CARGO_ID)?.index;
   if (rewardCargo === undefined) {
@@ -39,6 +42,7 @@ export function assaultModules(ctx: AssaultModeContext, options: VictoryOptions 
   ];
 }
 
+// Create the deterministic assault AI director controller for `faction`.
 export function assaultDirector(
   faction: FactionId,
   ctx: { db: ContentDb; map: ResolvedMap; hostile: ReadonlySet<number> },
@@ -51,9 +55,12 @@ export function assaultDirector(
   });
 }
 
+// Predicate checking whether the assault match has ended in `snapshot`.
 export function assaultEnded(snapshot: Snapshot): boolean {
   return (readChannel(snapshot, AssaultChannel)?.ended ?? 0) === 1;
 }
 
+// Re-export assault mode identifier, default match setup, and snapshot channel.
 export { ASSAULT_MODE_ID, defaultSetup, AssaultChannel };
+// Re-export assault match state type.
 export type { AssaultState };

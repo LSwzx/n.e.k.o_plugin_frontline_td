@@ -179,33 +179,67 @@ export function computeProps(
       }
 
       if (visual === 'ore') {
-        const clusters = 2 + (h2 > 0.5 ? 1 : 0);
-        for (let oi = 0; oi < clusters; oi++) {
-          const jx = cellHash(x, y, 121 + oi) * U32;
-          const jz = cellHash(x, y, 141 + oi) * U32;
-          const jr = cellHash(x, y, 161 + oi) * U32;
-          const lh = cellHash(x, y, 181 + oi) * U32;
-          empty.ore.push({
-            x: x + 0.16 + jx * 0.68,
-            z: y + 0.16 + jz * 0.68,
-            cell,
-            rotY: jr * Math.PI * 2,
-            lean: (lh - 0.5) * 0.25,
-            scale: 0.8 + jx * 0.45,
-            tint: 0.92 + jr * 0.18,
-            yOffset: 0.01,
-          });
-        }
-        empty.stone.push({
-          x: px,
-          z: pz,
+        const isOre = (nx: number, ny: number): number =>
+          nx >= 0 &&
+          nx < grid.width &&
+          ny >= 0 &&
+          ny < grid.height &&
+          list[surfaces[ny * grid.width + nx] ?? 0]?.visual === 'ore'
+            ? 1
+            : 0;
+        const cardinal = isOre(x - 1, y) + isOre(x + 1, y) + isOre(x, y - 1) + isOre(x, y + 1);
+        const diag =
+          isOre(x - 1, y - 1) + isOre(x + 1, y - 1) + isOre(x - 1, y + 1) + isOre(x + 1, y + 1);
+        const veinDepth = (cardinal * 0.65 + diag * 0.35) / 4;
+        const pullX = (isOre(x + 1, y) - isOre(x - 1, y)) * 0.14;
+        const pullZ = (isOre(x, y + 1) - isOre(x, y - 1)) * 0.14;
+        const ox = Math.min(0.82, Math.max(0.18, 0.5 + pullX + (h2 - 0.5) * 0.38));
+        const oz = Math.min(0.82, Math.max(0.18, 0.5 + pullZ + (h3 - 0.5) * 0.38));
+        const primaryScale = 0.58 + veinDepth * 0.62 + h4 * 0.16;
+        empty.ore.push({
+          x: x + ox,
+          z: y + oz,
           cell,
           rotY,
-          lean: 0,
-          scale: 0.75 + h4 * 0.45,
-          tint: 0.52,
-          yOffset: 0.06,
+          lean: (h2 - 0.5) * 0.16,
+          scale: primaryScale,
+          tint: 0.95 + h3 * 0.1,
+          yOffset: 0,
         });
+        const chips = veinDepth > 0.85 && h1 > 0.4 ? 2 : 1;
+        for (let ci = 0; ci < chips; ci++) {
+          const jz = cellHash(x, y, 141 + ci) * U32;
+          const jr = cellHash(x, y, 162 + ci) * U32;
+          const lh = cellHash(x, y, 182 + ci) * U32;
+          const angle = jr * Math.PI * 2;
+          const dist = 0.21 + jz * 0.08;
+          const sx = Math.min(0.85, Math.max(0.15, ox + Math.cos(angle) * dist));
+          const sz = Math.min(0.85, Math.max(0.15, oz + Math.sin(angle) * dist));
+          empty.ore.push({
+            x: x + sx,
+            z: y + sz,
+            cell,
+            rotY: jr * Math.PI * 2,
+            lean: (lh - 0.5) * 0.22,
+            scale: primaryScale * (0.46 + jz * 0.14),
+            tint: 0.93 + jr * 0.1,
+            yOffset: -0.005,
+          });
+        }
+        if (h1 < 0.58) {
+          const rx = Math.min(0.82, Math.max(0.18, 1 - ox + (h3 - 0.5) * 0.2));
+          const rz = Math.min(0.82, Math.max(0.18, 1 - oz + (h2 - 0.5) * 0.2));
+          empty.stone.push({
+            x: x + rx,
+            z: y + rz,
+            cell,
+            rotY: cellHash(x, y, 193) * U32 * Math.PI * 2,
+            lean: 0,
+            scale: 0.52 + h4 * 0.28,
+            tint: 0.44 + h3 * 0.12,
+            yOffset: 0.015,
+          });
+        }
         continue;
       }
 
@@ -334,17 +368,13 @@ export interface PropPalette {
   shrub: string;
 }
 
-// Prop palette from the theme: rocks/tufts take the terrain ramp; ore and
-// shrubs carry distinct surface-tuned accents.
+// Prop palette from the theme: tufts take the terrain ramp; stones use a
+// warm weathered mineral tone matching cliff stone instead of green or blue.
 export function propPalette(theme: RenderVisual): PropPalette {
-  const mid = new THREE.Color(theme.terrain.rampLow).lerp(
-    new THREE.Color(theme.terrain.rampHigh),
-    0.5,
-  );
   return {
-    stone: `#${mid.clone().multiplyScalar(0.85).getHexString()}`,
+    stone: '#7d776e',
     grass: `#${new THREE.Color(theme.terrain.rampHigh).multiplyScalar(1.08).getHexString()}`,
-    ore: '#e29b22',
+    ore: '#f0a830',
     shrub: '#36642d',
   };
 }
@@ -433,11 +463,13 @@ export function createGrassMaterial(
 
 interface PropMatSpec {
   color?: string;
+  vertexColors?: boolean;
   roughness: number;
   metalness?: number;
   emissive?: string;
   emissiveIntensity?: number;
   sink: number;
+  crystalShader?: boolean;
 }
 
 // Solid prop materials (stone/flower/ore/shrub) as owned objects; callers
@@ -451,6 +483,7 @@ export function createPropMaterials(
     const mat = new THREE.MeshStandardMaterial({
       roughness: spec.roughness,
       metalness: spec.metalness ?? 0,
+      vertexColors: spec.vertexColors === true,
     });
     if (spec.color !== undefined) {
       mat.color.set(spec.color);
@@ -459,6 +492,11 @@ export function createPropMaterials(
       mat.emissive.set(spec.emissive);
       mat.emissiveIntensity = spec.emissiveIntensity ?? 0;
     }
+    const isCrystal = spec.crystalShader === true;
+    const oreVHead = isCrystal ? '\nvarying vec3 vOreWorld;\nvarying vec3 vOreNorm;' : '';
+    const oreVBody = isCrystal
+      ? '\nvec4 oreWp=vec4(transformed,1.0);vec3 oreWn=objectNormal;\n#ifdef USE_INSTANCING\noreWp=instanceMatrix*oreWp;oreWn=mat3(instanceMatrix)*oreWn;\n#endif\nvOreWorld=(modelMatrix*oreWp).xyz;vOreNorm=normalize(mat3(modelMatrix)*oreWn);'
+      : '';
     mat.onBeforeCompile = (shader) => {
       shader.uniforms['uScatterPresence'] = transition.presence;
       shader.uniforms['uInfo2D'] = transition.info2d;
@@ -466,47 +504,69 @@ export function createPropMaterials(
       shader.vertexShader = shader.vertexShader
         .replace(
           '#include <common>',
-          '#include <common>\nuniform float uScatterPresence;\nuniform float uScatterSink;',
+          `#include <common>\nuniform float uScatterPresence;\nuniform float uScatterSink;${oreVHead}`,
         )
         .replace(
           '#include <begin_vertex>',
-          `#include <begin_vertex>
-          transformed *= uScatterPresence;
-          transformed.y -= (1.0 - uScatterPresence) * uScatterSink;`,
+          `#include <begin_vertex>\ntransformed *= uScatterPresence;\ntransformed.y -= (1.0 - uScatterPresence) * uScatterSink;${oreVBody}`,
         );
-      shader.fragmentShader = shader.fragmentShader
-        .replace(
-          '#include <common>',
-          '#include <common>\nuniform float uScatterPresence;\nuniform float uInfo2D;',
-        )
-        .replace(
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <common>',
+        `#include <common>\nuniform float uScatterPresence;\nuniform float uInfo2D;${oreVHead}`,
+      );
+      if (isCrystal) {
+        shader.fragmentShader = shader.fragmentShader
+          .replace(
+            '#include <roughnessmap_fragment>',
+            `#include <roughnessmap_fragment>\nfloat ftdCrystal = smoothstep(0.03, 0.09, (vColor.r - vColor.b) / max(vColor.r + vColor.g + vColor.b, 1e-3));\nroughnessFactor = mix(0.90, 0.15, ftdCrystal);`,
+          )
+          .replace(
+            '#include <metalnessmap_fragment>',
+            `#include <metalnessmap_fragment>\nmetalnessFactor = mix(0.02, 0.14, ftdCrystal);`,
+          )
+          .replace(
+            '#include <emissivemap_fragment>',
+            `#include <emissivemap_fragment>\ntotalEmissiveRadiance *= uScatterPresence * ftdCrystal * smoothstep(0.20, 0.65, vColor.r);`,
+          );
+      } else {
+        shader.fragmentShader = shader.fragmentShader.replace(
           '#include <emissivemap_fragment>',
-          `#include <emissivemap_fragment>
-          totalEmissiveRadiance *= uScatterPresence;`,
-        )
-        .replace(
-          '#include <opaque_fragment>',
-          `#include <opaque_fragment>
-          {
-            float grey = dot(gl_FragColor.rgb, vec3(0.299, 0.587, 0.114));
-            gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(grey) * vec3(0.2, 0.26, 0.22), uInfo2D);
-          }`,
+          `#include <emissivemap_fragment>\ntotalEmissiveRadiance *= uScatterPresence;`,
         );
+      }
+      const crystalOpaque = isCrystal
+        ? `if (ftdCrystal > 0.01) {
+          vec3 oreN = normalize(vOreNorm); vec3 oreV = normalize(cameraPosition - vOreWorld);
+          vec3 oreL = normalize(vec3(-0.55, 0.60, -0.42)); vec3 oreH = normalize(oreL + oreV);
+          float facetLit = clamp(dot(oreN, oreL) * 0.5 + 0.5, 0.0, 1.0);
+          gl_FragColor.rgb *= mix(1.0, 0.78 + 0.44 * facetLit, ftdCrystal * (1.0 - uInfo2D));
+          float oreSpec = pow(max(dot(oreN, oreH), 0.0), 26.0);
+          float oreFres = pow(1.0 - clamp(dot(oreN, oreV), 0.0, 1.0), 2.5);
+          gl_FragColor.rgb += (oreSpec * vec3(1.0, 0.97, 0.88) * 0.56 + oreFres * vec3(1.0, 0.86, 0.52) * 0.32) * ftdCrystal * uScatterPresence * (1.0 - uInfo2D);
+        }`
+        : '';
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <opaque_fragment>',
+        `#include <opaque_fragment>\n${crystalOpaque}\n{ float grey = dot(gl_FragColor.rgb, vec3(0.299, 0.587, 0.114)); gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(grey) * vec3(0.2, 0.26, 0.22), uInfo2D); }`,
+      );
     };
     injectFog(mat, fog);
-    mat.customProgramCacheKey = () => 'scatter-prop-fog-v3';
+    mat.customProgramCacheKey = () =>
+      isCrystal ? 'scatter-prop-crystal-fog-v7' : 'scatter-prop-fog-v7';
     return mat;
   };
   return {
     stone: mk({ color: palette.stone, roughness: 1, sink: 0.12 }),
     flower: mk({ roughness: 0.8, sink: 0.04 }),
     ore: mk({
-      color: palette.ore,
-      roughness: 0.35,
-      metalness: 0.22,
-      emissive: '#8f580a',
-      emissiveIntensity: 0.25,
+      color: '#ffffff',
+      vertexColors: true,
+      roughness: 0.9,
+      metalness: 0.14,
+      emissive: '#945c18',
+      emissiveIntensity: 0.2,
       sink: 0.14,
+      crystalShader: true,
     }),
     shrub: mk({ color: palette.shrub, roughness: 0.92, sink: 0.14 }),
   };

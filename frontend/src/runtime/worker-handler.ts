@@ -1,6 +1,7 @@
 // Worker-side message handling and pump (ADR 0004): validates incoming
 // message kinds, builds the sim via an injected resolver, and posts snapshot
 // deltas plus throttled stats back to the main thread.
+import { FactionModifiersChannel, FactionUnlocksChannel } from '../core/index';
 import type { EntityHandle, FactionId, Snapshot } from '../core/index';
 import type { QueuedController, SimConfig, SimModule, Simulation } from '../kernel/index';
 import { parseMatchSetup } from '../protocol/index';
@@ -51,9 +52,11 @@ export function createWorkerHandler(options: WorkerHandlerOptions): {
   let lastStatsPost = 0;
   // Current inspect target; attached to every posted snapshot.
   let inspectHandle: EntityHandle | null = null;
-  // First posted snapshot carries every layer; later posts carry only the
-  // union of keys changed since the previous post.
+  // First posted snapshot carries every layer and epoch channel; later posts
+  // carry only changed layers and epoch-bumped modifier/unlock channels.
   let firstSnapshotPosted = false;
+  let lastPostedModEpoch: number | null = null;
+  let lastPostedUnlockEpoch: number | null = null;
 
   function postError(message: string): void {
     post({ kind: 'error', message });
@@ -70,7 +73,8 @@ export function createWorkerHandler(options: WorkerHandlerOptions): {
     const events = host.takeEvents();
     const layers: Snapshot['layers'] = {};
     const transfer: Transferable[] = [];
-    if (!firstSnapshotPosted) {
+    const isFirst = !firstSnapshotPosted;
+    if (isFirst) {
       for (const [key, layer] of Object.entries(snapshot.layers)) {
         layers[key] = layer.slice();
       }
@@ -93,6 +97,19 @@ export function createWorkerHandler(options: WorkerHandlerOptions): {
     // layer copies above.
     const channels: Snapshot['channels'] = {};
     for (const [key, value] of Object.entries(snapshot.channels)) {
+      if (key === FactionModifiersChannel.id) {
+        const epoch = (value as { epoch: number }).epoch;
+        if (!isFirst && epoch === lastPostedModEpoch) {
+          continue;
+        }
+        lastPostedModEpoch = epoch;
+      } else if (key === FactionUnlocksChannel.id) {
+        const epoch = (value as { epoch: number }).epoch;
+        if (!isFirst && epoch === lastPostedUnlockEpoch) {
+          continue;
+        }
+        lastPostedUnlockEpoch = epoch;
+      }
       channels[key] = copyChannelValue(value, transfer);
     }
     post(
@@ -149,6 +166,8 @@ export function createWorkerHandler(options: WorkerHandlerOptions): {
       started = true;
       crashed = false;
       firstSnapshotPosted = false;
+      lastPostedModEpoch = null;
+      lastPostedUnlockEpoch = null;
       host = createSimHost({
         sim: resolved.sim,
         localQueue: resolved.localQueue,

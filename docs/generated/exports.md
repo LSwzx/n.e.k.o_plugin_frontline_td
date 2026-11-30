@@ -36,6 +36,7 @@
 
 | 名称 | 种类 | 说明 |
 |---|---|---|
+| `allStatDefs` | function | Return all registered stat definitions sorted ascending by id. |
 | `AnySchema` | type |  |
 | `COMMAND_REJECTED` | event def |  |
 | `CommandDef` | interface |  |
@@ -48,23 +49,37 @@
 | `defineEvent` | function |  |
 | `defineIntent` | function |  |
 | `defineSnapshotChannel` | function |  |
+| `defineStat` | function | Register a stat definition; idempotent on identical normalized spec, throws on conflict. |
 | `distance` | function | Math.sqrt is IEEE correctly-rounded and therefore deterministic (ADR 0006). |
 | `EntityHandle` | type |  |
 | `EntityId` | type |  |
+| `evaluateStat` | function | Evaluate a stat through the 4-stage pipeline: add -> curve(rateBp) -> BigInt mult_bp -> clamp/quantize. |
 | `EventDef` | interface |  |
 | `EventVisibility` | type |  |
 | `FactionId` | type |  |
+| `FactionModifierEntry` | interface | Canonicalized faction-level modifier entry stored per domain and exposed in snapshots. |
+| `FactionModifierInput` | interface | Input shape for faction-level modifiers from MatchSetup or modifier domain writers. |
+| `FactionModifiersChannel` | channel def | Built-in kernel snapshot channel carrying active faction modifiers visible to the observer. |
+| `FactionModifiersSnapshot` | interface | Observer-filtered faction modifier snapshot channel payload. |
 | `FactionRelation` | type |  |
+| `FactionUnlocksChannel` | channel def | Built-in kernel snapshot channel carrying unlocked content ids for the observer faction. |
+| `FactionUnlocksSnapshot` | interface | Observer-scoped faction unlock snapshot channel payload. |
 | `floorDiv` | function | True floor division (rounds toward -Infinity, unlike Math.trunc division). |
+| `formatModifierValue` | function | Format a single modifier contribution according to its op and the stat's displayUnit. |
+| `getStatDef` | function | Look up a registered stat definition by id. |
 | `handleGeneration` | function |  |
 | `handleId` | function |  |
 | `hashCanonical` | function | Hashes plain data only: null, boolean, number (as f64 bits), string, arrays, TypedArrays (tagged by type), and plain objects (keys sorted). |
 | `Infer` | type |  |
 | `Inspection` | interface | Read-only per-entity explanation produced by Simulation.inspect: the entity's active modifiers plus every non-null module inspector section. |
+| `InspectionModifierEntry` | interface | One active modifier entry reported in Simulation.inspect. |
 | `IntentDef` | interface | Intents are like events but always invisible to snapshots and allow exactly one reader. |
+| `isContentUnlocked` | function | Check whether content gated by requiresUnlock is unlocked in the snapshot's FactionUnlocksChannel. |
 | `isPackId` | function |  |
 | `lnMilli` | function | round(1000 * ln(valueMilli / 1000)) for valueMilli >= 1000, integer-only (no Math.log — ADR 0006): the mantissa is range-reduced to [1, 2) in micro units by repeated halving, then ln(y) = 2·atanh((y−1)/(y+1)) is summed as a fixed-point series. |
+| `matchesSubjectTags` | function | Check whether subjectTags satisfies all requiredTags (empty requiredTags always matches). |
 | `MILLI` | const |  |
+| `ModifierOp` | type | Supported modifier operations in the three-stage stat evaluation pipeline. |
 | `NULL_HANDLE` | const |  |
 | `packHandle` | function |  |
 | `parseContentId` | function |  |
@@ -78,6 +93,9 @@
 | `Snapshot` | interface |  |
 | `SnapshotChannelDef` | interface |  |
 | `SnapshotEventEntry` | interface |  |
+| `snapshotFactionStat` | function | Evaluate a faction's stat from a snapshot's FactionModifiersChannel, matching optional subjectTags. |
+| `StatDef` | interface | Registered immutable stat definition with curve, clamp bounds, and display metadata. |
+| `summarizeStatModifiers` | function | Summarize a stat's grouped modifiers across the 3-stage pipeline and net direction. |
 | `Tick` | type |  |
 | `TICK_MS` | const |  |
 | `TICKS_PER_SECOND` | const |  |
@@ -95,10 +113,11 @@
 
 | 名称 | 种类 | 说明 |
 |---|---|---|
-| `CaptureCompleted` | event def |  |
+| `CaptureCompleted` | event def | Event emitted when a capture point finishes for a faction. |
 | `CaptureCompletedPayload` | type | Emitted when a ruin's tug-of-war progress reaches its total under one faction. |
-| `CapturePoints` | interface |  |
-| `CapturePointsChannel` | channel def |  |
+| `CapturePoints` | interface | Per-observer capture points snapshot payload. |
+| `CapturePointsChannel` | channel def | Snapshot channel carrying visible capture points for an observer. |
+| `CaptureSpeed` | stat def | Capture contribution rate per tick in milli-log units (linear response, floor-quantized, min 0, max 2e9). |
 
 ## src/features/capture/render/index.ts
 
@@ -130,14 +149,20 @@
 
 | 名称 | 种类 | 说明 |
 |---|---|---|
+| `AttackDamage` | stat def | Outgoing shot damage in milli hp (linear response, floor-quantized, min 0, max 2e9). |
 | `COMBAT_INSPECTOR_ID` | const | Inspector section id for combat entities. |
-| `CombatDied` | event def |  |
+| `CombatDied` | event def | Event emitted once when an entity's hp reaches <= 0 (visible to all observers). |
 | `CombatInspection` | type | Inspector section payload emitted by frontline_td:combat. |
-| `CombatShot` | event def |  |
-| `DamageIntent` | intent def |  |
+| `CombatShot` | event def | Event emitted when a weapon fires (visible to all observers). |
+| `DamageIntent` | intent def | Damage intent emitted by fire systems and resolved in combat.resolve. |
 | `DamagePayload` | type | target = entity handle, amount = milli damage. |
+| `DamageTaken` | stat def | Incoming damage multiplier in milli hp (hyperbolic diminishing returns, floor-quantized, min 0, max 2e9). |
 | `DiedPayload` | type | Emitted once per entity when its hp drops to 0; cleanup-phase readers (movement, construction) release per-entity resources before combat's own despawn runs. |
-| `ShotPayload` | type |  |
+| `FireRate` | stat def | Weapon fire rate in basis points (10000 = 1.0x; linear response, floor-quantized, min 0, max 1_000_000). |
+| `MaxHealth` | stat def | Entity maximum health in milli hp (linear response, floor-quantized, min 1, max 2e9). |
+| `ShotPayload` | type | Instant shot tracer endpoints and entity handles. |
+| `WeaponRange` | stat def | Effective weapon range in cells (logarithmic scaling, min 0.5, max 256). |
+| `WeaponShotCost` | stat def | Ammo/energy cost per shot in milli units (hyperbolic curve, floor-quantized, min 0, max 2e9). |
 
 ## src/features/combat/render/index.ts
 
@@ -150,14 +175,14 @@
 | 名称 | 种类 | 说明 |
 |---|---|---|
 | `CombatModule` | interface |  |
-| `createCombatModule` | function |  |
-| `FireRate` | stat def |  |
-| `Health` | component def |  |
+| `createCombatModule` | function | Create the combat simulation module (fire, resolve, despawn, inspector). |
+| `FireRate` | stat def | Weapon fire rate in basis points (10000 = 1.0x; linear response, floor-quantized, min 0, max 1_000_000). |
+| `Health` | component def | Entity health component storing current hp, effective max, base max in milli hp, and the last synced modifierEpoch + 1 (0 = force resync). |
 | `healthFraction` | function | hp fraction in basis points; entities without Health read as full. |
 | `roadSegmentParts` | function | Road-segment parts (E1): flat segment hp and a 0.5-cell hit radius. |
-| `structureParts` | function |  |
-| `unitParts` | function |  |
-| `Weapon` | component def |  |
+| `structureParts` | function | Combat spawn-part factory for structures (optional Health, Targetable, optional Weapon). |
+| `unitParts` | function | Combat spawn-part factory for units (Health, Targetable, optional Weapon). |
+| `Weapon` | component def | Instant-delivery weapon component for units and defensive structures. |
 
 ## src/features/combat/ui/index.ts
 
@@ -182,29 +207,33 @@
 | 名称 | 种类 | 说明 |
 |---|---|---|
 | `ActivateCommand` | command def | construction.activate: activate blueprint handles for auto-start. |
+| `BuildCost` | stat def | Site material cost scale in basis points (hyperbolic curve, floor-quantized, [0, 1_000_000]). |
+| `BuildSpeed` | stat def | Build and demolish work rate in milli-work per tick (linear response, floor-quantized, min 0, max 2e9). |
 | `CancelCommand` | command def | construction.cancel: blueprint -> despawn; build site -> salvage of delivered materials; finished building -> demolition. |
 | `CONSTRUCTION_INSPECTOR_ID` | const | Inspector section id for construction entities. |
-| `ConstructionCompleted` | event def |  |
-| `ConstructionCompletedPayload` | type |  |
+| `ConstructionCompleted` | event def | Event emitted when a construction site completes (visible to the owning issuer). |
+| `ConstructionCompletedPayload` | type | Payload emitted when a construction site completes and becomes operational. |
 | `ConstructionInspection` | type | Inspector section payload emitted by frontline_td:construction. |
-| `ConstructionSalvage` | interface |  |
+| `ConstructionSalvage` | interface | Per-observer salvage piles table carrying world positions. |
 | `ConstructionSiteSlot` | type | Delivered vs required cargo amounts for a single construction site slot. |
 | `ConstructionStateName` | type | String state names corresponding to StructuresChannel row states. |
-| `ConstructionStructures` | interface |  |
+| `ConstructionStructures` | interface | Per-observer structures snapshot table covering blueprints, sites, operational structures, and ruins. |
 | `PlaceCommand` | command def | construction.place: kind is a structure content id; blueprint spawns a reservation instead of a site. |
+| `ROAD_SEGMENT_TAGS` | const | Subject tags assigned to road-segment build entities and matched by RoadPanel previews. |
 | `RoadSegmentDesc` | interface | Data handed to the injected road-segment parts factories (logistics contributes site slots + FixedAttach, combat Health + Targetable). |
 | `RoadWorks` | interface | Per-observer road-works snapshot: live segments plus planned projects. |
-| `RoadWorksChannel` | channel def |  |
-| `SalvageChannel` | channel def |  |
-| `STATE_BLUEPRINT` | const | Structures channel row states. |
-| `STATE_DEMOLISHING` | const |  |
-| `STATE_NAMES` | const |  |
-| `STATE_OPERATIONAL` | const |  |
-| `STATE_RUIN` | const |  |
-| `STATE_SITE` | const |  |
-| `STATE_WAITING` | const |  |
-| `StructuresChannel` | channel def |  |
-| `structureStateName` | function |  |
+| `RoadWorksChannel` | channel def | Snapshot channel carrying live road-build segments and planned road projects per observer. |
+| `SalvageChannel` | channel def | Snapshot channel carrying owner-visible salvage refund piles. |
+| `SalvageRate` | stat def | Demolition salvage refund multiplier in milli cargo (sigmoid curve, floor-quantized, min 0, max 2e9). |
+| `STATE_BLUEPRINT` | const | Structures channel row state: unactivated blueprint reservation. |
+| `STATE_DEMOLISHING` | const | Structures channel row state: structure currently being demolished. |
+| `STATE_NAMES` | const | Ordered display state names indexed by StructuresChannel state code. |
+| `STATE_OPERATIONAL` | const | Structures channel row state: completed operational structure. |
+| `STATE_RUIN` | const | Structures channel row state: destroyed capture structure ruin awaiting capture. |
+| `STATE_SITE` | const | Structures channel row state: active construction site under construction. |
+| `STATE_WAITING` | const | Structures channel row state: activated blueprint waiting on placement blockers. |
+| `StructuresChannel` | channel def | Snapshot channel carrying visible structures and own blueprints per observer. |
+| `structureStateName` | function | Converts a numeric StructuresChannel state code into its string state name. |
 | `UpgradeLinksCommand` | command def | construction.upgrade_links: order road projects on links between own nodes (a/b are node entity handles); level is a roadLevels index. |
 
 ## src/features/construction/render/index.ts
@@ -222,7 +251,6 @@
 | `checkFootprint` | function | One pass per check category so the reason precedence is the code order above, independent of which cell fails first. |
 | `checkRange` | function |  |
 | `classifyCancelSelection` | function | Classify selected handles into cancellable targets, operational buildings that require demolition confirmation, and aggregated demolition refunds. |
-| `demolishRefund` | function | Refund slots for a demolished building: build cost x salvageBp. |
 | `FOOTPRINT_CODES` | const |  |
 | `makePlacementView` | function |  |
 | `PlacementRule` | interface |  |
@@ -235,7 +263,7 @@
 |---|---|---|
 | `Core` | component def | Core tag: construction-owned flag present only on operational structures whose content sets `core` (added at spawn-complete or on site completion). |
 | `createConstructionModule` | function |  |
-| `Structure` | component def | A placed structure (site or building); x,y is the footprint top-left. |
+| `Structure` | component def | A placed structure (site or building); x,y is the footprint top-left, and paidCostBp locks demolition salvage to the BuildCost bp paid at spawn. |
 | `StructurePartsFn` | type | Injected structure spawn-part factories (logistics contributes node + store parts; later batches add theirs). |
 | `structureStateOf` | function | Structures-channel state for a Structure entity (blueprints have their own rows). |
 
@@ -273,15 +301,18 @@
 | `CARGO_CONSTRUCTION` | const | Cargo slot class codes (CargoStore.cls{i}). |
 | `CARGO_PRODUCTION` | const |  |
 | `CARGO_RESERVE` | const |  |
+| `CargoCapacity` | stat def | Cargo store slot capacity in milli (linear response, floor-quantized, [1, MAX_CARGO_MILLI]; ADR 0067). |
 | `cargoClassCode` | function |  |
 | `CargoClassName` | type |  |
 | `ConsumeIntent` | intent def |  |
 | `DepositIntent` | intent def |  |
 | `LOGISTICS_INSPECTOR_ID` | const | Inspector section id for logistics entities. |
 | `LogisticsInspection` | type | Inspector section payload emitted by frontline_td:logistics. |
+| `LogisticsLoad` | stat def | Vehicle cargo load per logistics trip in milli (linear response, floor-quantized, [1, 10_000_000]; ADR 0067). |
 | `LogisticsNetwork` | interface |  |
 | `LogisticsNetworkChannel` | channel def |  |
 | `LogisticsSlotInspection` | type | Single CargoStore slot summary inside a logistics inspection. |
+| `MAX_CARGO_MILLI` | const |  |
 | `ROAD_LAYER_ID` | const | Global road-level layer id (u8): 0 = dirt, >=1 paved level. |
 | `RoadLinkKey` | interface | Stable link identity: the normalized pair of endpoint node handles (smaller first). |
 | `SERVICE_LAYER_ID` | const | Per-faction coverage layer id (u8, perFaction). |
@@ -289,7 +320,9 @@
 | `SLOT_EXPORT` | const | CargoStore slot flag bits. |
 | `SLOT_FROM_RESERVE` | const |  |
 | `SLOT_SITE` | const |  |
+| `SLOT_SPAWN_FILLED` | const |  |
 | `StoreTransferPayload` | type | Other features only emit these; logistics is the sole reader/resolver. |
+| `SupplyUpkeep` | stat def | Passive per-cycle slot consumption magnitude in milli (hyperbolic response, floor-quantized, [0, MAX_CARGO_MILLI]; ADR 0067). |
 | `UNMET_DISCONNECTED` | const |  |
 | `UNMET_INTERCEPTED` | const |  |
 | `UNMET_NO_CAPACITY` | const |  |
@@ -314,7 +347,7 @@
 | `createLogisticsModule` | function |  |
 | `EMPTY_CARGO` | const |  |
 | `EnergyEmptyModifier` | modifier def |  |
-| `EnergyLowModifier` | modifier def |  |
+| `EnergyLowModifier` | modifier def | Supply-state modifiers (Stage 3 mult_bp so -10000 blackout cannot be diluted by additive rate_bp buffs; ADR 0067). |
 | `exportStoreInit` | function | A CargoStore whose filled slots are pure export buffers (cargo, amt = cap = refund, export flag, since = tick + 1). |
 | `Interceptor` | component def | Interception strength (bp) this entity applies to hostile link quotas inside the corridor around link polylines. |
 | `LinkPath` | interface | The upgrade query for construction: the link polyline oriented upstream (warehouse side per the budget-free full tree) -> downstream, per-cell cumulative path cost, the upstream node's handle and the link index. |
@@ -346,6 +379,7 @@
 | `MoveCommand` | command def |  |
 | `MoveIntent` | intent def | Sim-internal order channel (ADR 0008): squads/AI emit these; the resolver validates handle liveness and Mover but not faction (the emitter's responsibility). |
 | `MoveOrdered` | event def | Emitted by the MoveCommand handler with the handles it applied (player override — squads drop these members). |
+| `MoveSpeed` | stat def | Unit movement speed stat in integer milli-cells/s (tanh diminishing returns on rate_bp, [0, 20_000]; ADR 0067). |
 | `StopIntent` | intent def |  |
 
 ## src/features/movement/sim/index.ts
@@ -353,10 +387,11 @@
 | 名称 | 种类 | 说明 |
 |---|---|---|
 | `createMovementModule` | function |  |
+| `effectiveMoveSpeed` | function | Evaluate MoveSpeed in integer milli-cells/s and convert back to cells/tick. |
 | `MoveCommand` | command def |  |
 | `Mover` | component def |  |
 | `moverComponents` | function | Spawn tuples for a movable entity: callers add Faction/InWorld/UnitKind. |
-| `MoveSpeed` | stat def | The movement speed stat: logistics' energy modifiers multiply it (ADR 0025). |
+| `MoveSpeed` | stat def | Unit movement speed stat in integer milli-cells/s (tanh diminishing returns on rate_bp, [0, 20_000]; ADR 0067). |
 | `MoveTarget` | component def | One shared pathing goal id + the unit's slot point (cell centre). |
 | `Position` | component def |  |
 
@@ -383,6 +418,7 @@
 | `PRODUCTION_INSPECTOR_ID` | const | Inspector section id for production entities. |
 | `PRODUCTION_STATES` | const | Possible producer operational states. |
 | `ProductionInspection` | type | Inspector section payload emitted by frontline_td:production. |
+| `ProductionSpeed` | stat def | Structure production speed in milli-work per tick (1000 = 1.0x; linear response, floor-quantized, min 0, max 2e9). |
 | `ProductionStateName` | type | String state name union derived from PRODUCTION_STATES. |
 
 ## src/features/production/sim/index.ts
@@ -614,9 +650,10 @@
 
 | 名称 | 种类 | 说明 |
 |---|---|---|
-| `VISION_STATE_LAYER_ID` | const |  |
-| `VisionMemory` | interface |  |
-| `VisionMemoryChannel` | channel def |  |
+| `VISION_STATE_LAYER_ID` | const | Per-faction fog grid layer id. |
+| `VisionMemory` | interface | Remembered non-own structure snapshot columns. |
+| `VisionMemoryChannel` | channel def | Snapshot channel listing remembered structures whose footprint is not currently visible. |
+| `VisionRange` | stat def | Effective sight radius in cells (logarithmic scaling around 10000 bp, floor-quantized, min 1, max 256). |
 
 ## src/features/vision/render/index.ts
 
@@ -654,6 +691,7 @@
 
 | 名称 | 种类 | 说明 |
 |---|---|---|
+| `allStatDefs` | function | Return all registered stat definitions sorted ascending by id. |
 | `ComponentRef` | interface |  |
 | `ComponentWriter` | interface | A writer token: only the module that claimed the component can write or structurally change it. |
 | `Controller` | interface |  |
@@ -662,11 +700,14 @@
 | `createSimulation` | function |  |
 | `defineComponent` | function | Components are static, module-level constants. |
 | `defineGridLayer` | function |  |
-| `defineModifier` | function |  |
-| `defineStat` | function |  |
+| `defineModifier` | function | Registers an entity-level modifier component ({ value: 'i32' }) under a stat and op. |
+| `defineStat` | function | Register a stat definition; idempotent on identical normalized spec, throws on conflict. |
+| `evaluateStat` | function | Evaluate a stat through the 4-stage pipeline: add -> curve(rateBp) -> BigInt mult_bp -> clamp/quantize. |
 | `Faction` | component def | Kernel contract components (ADR 0019/0021). |
+| `getStatDef` | function | Look up a registered stat definition by id. |
 | `GridLayerWriter` | interface |  |
 | `InWorld` | component def |  |
+| `ModifierDomainWriter` | interface | A domain writer token: only the module that claimed the modifier domain can replace or clear its faction modifier entries. |
 | `OPERATIONAL_EXCLUDE` | const |  |
 | `QueuedController` | interface | A controller whose commands are pushed from outside (e.g. local input routed through the runtime). |
 | `ReadonlyNumberArray` | type |  |
@@ -677,8 +718,10 @@
 | `SimModule` | interface |  |
 | `Simulation` | interface |  |
 | `SpawnInit` | type |  |
+| `SubjectTags` | component def | Interned capability/prototype tag set id (0 = none, 1..65535 = interned sorted unique tags). |
 | `SystemContext` | interface | The context a system / effect / command handler / snapshot builder sees. |
 | `UnderConstruction` | component def | Set by construction while a structure is being built (claimed there). |
+| `UnlockDomainWriter` | interface | A domain writer token: only the module that claimed the unlock domain can update its faction unlock ids. |
 | `VisibilityQuery` | type | Per-observer visibility predicate injected into snapshot channel builders (M5 fog): vision wires its layer query in app/; filtered features declare it optional and default to all-visible. |
 | `WriteView` | type |  |
 
@@ -687,22 +730,24 @@
 | 名称 | 种类 | 说明 |
 |---|---|---|
 | `ASSAULT_MODE_ID` | const |  |
-| `AssaultChannel` | channel def |  |
-| `assaultDirector` | function |  |
-| `assaultEnded` | function |  |
-| `AssaultModeContext` | interface |  |
-| `assaultModules` | function |  |
-| `AssaultState` | interface |  |
+| `AssaultChannel` | channel def | Snapshot channel carrying the assault match outcome and eliminated factions. |
+| `assaultDirector` | function | Create the deterministic assault AI director controller for `faction`. |
+| `assaultEnded` | function | Predicate checking whether the assault match has ended in `snapshot`. |
+| `AssaultModeContext` | interface | Mode-wiring context passed to assaultModules by src/app/. |
+| `assaultModules` | function | Create the assault mode sim modules (victory checks, match probes and the per-layer trait offers the director schedules). |
+| `AssaultState` | interface | Per-observer assault match state payload. |
 | `defaultSetup` | function |  |
 
 ## src/modes/assault/protocol.ts
 
 | 名称 | 种类 | 说明 |
 |---|---|---|
-| `AssaultChannel` | channel def |  |
-| `AssaultEliminated` | event def |  |
-| `AssaultEnded` | event def | winner is the surviving faction id, −1 for a draw. |
-| `AssaultState` | interface |  |
+| `AssaultChannel` | channel def | Snapshot channel carrying the assault match outcome and eliminated factions. |
+| `AssaultEliminated` | event def | Event emitted when a participant faction loses its last operational core. |
+| `AssaultEnded` | event def | Event emitted once when the assault match ends; winner is the surviving faction id, -1 for a draw. |
+| `AssaultState` | interface | Per-observer assault match state payload. |
+| `DirectorBreather` | stat def | Breather delay in ticks between assault waves (hyperbolic diminishing returns, floor-quantized, min 20, max 72_000). |
+| `DirectorWaveCap` | stat def | Maximum monster count per assault wave squad (linear response, floor-quantized, min 1, max 64). |
 
 ## src/protocol/index.ts
 

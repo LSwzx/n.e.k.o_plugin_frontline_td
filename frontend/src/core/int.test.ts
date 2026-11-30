@@ -3,8 +3,10 @@ import {
   applyBasisPoints,
   assertSafeInteger,
   BASIS_POINTS_ONE,
+  expMicro,
   floorDiv,
   lnMilli,
+  lnMilliBig,
   MILLI,
   mulDiv,
 } from './int';
@@ -78,13 +80,56 @@ describe('int', () => {
     }
   });
 
-  it('lnMilli covers the extra reference points', () => {
+  it('lnMilli covers the extra reference points and MAX_SAFE_INTEGER without overflow', () => {
     expect(lnMilli(1000)).toBe(0);
     expect(Math.abs(lnMilli(2000) - 693)).toBeLessThanOrEqual(1);
     expect(Math.abs(lnMilli(1_000_000) - 6908)).toBeLessThanOrEqual(1);
+    expect(lnMilli(Number.MAX_SAFE_INTEGER)).toBe(29829);
+    expect(lnMilli(Number.MAX_SAFE_INTEGER - 1)).toBe(29829);
   });
 
-  it('lnMilli rejects values below 1000 in dev', () => {
+  it('lnMilli rejects values below 1000 in dev and lnMilliBig guards <= 1000n', () => {
     expect(() => lnMilli(999)).toThrow(RangeError);
+    expect(lnMilliBig(1000n)).toBe(0);
+    expect(lnMilliBig(0n)).toBe(0);
+    expect(lnMilliBig(-1000n)).toBe(0);
+    expect(lnMilliBig(-999999n)).toBe(0);
+  });
+
+  it('expMicro matches reference fixed-point values and clamps extremes', () => {
+    expect(expMicro(0)).toBe(1_000_000);
+    expect(expMicro(1_000_000)).toBe(2_718_282);
+    expect(expMicro(-1_000_000)).toBe(367_879);
+    expect(expMicro(2_000_000)).toBe(7_389_056);
+    expect(expMicro(-2_000_000)).toBe(135_335);
+    expect(expMicro(10_000_000)).toBe(22_026_465_794);
+    expect(expMicro(-10_000_000)).toBe(45);
+    expect(expMicro(-14_000_000)).toBe(0);
+    expect(expMicro(-50_000_000)).toBe(0);
+    expect(expMicro(20_000_000)).toBe(485_165_195_409_790);
+    expect(expMicro(50_000_000)).toBe(485_165_195_409_790);
+  });
+
+  it('expMicro is monotonic across [-10_000_000, +10_000_000] and boundary transitions', () => {
+    let prev = expMicro(-10_000_000);
+    for (let x = -9_999_000; x <= 10_000_000; x += 1000) {
+      const cur = expMicro(x);
+      expect(cur).toBeGreaterThanOrEqual(prev);
+      if (x >= 0) {
+        expect(cur).toBeGreaterThan(prev);
+      }
+      prev = cur;
+    }
+    // Verify step-by-step strict increase near zero and across ln(2) boundaries.
+    for (let x = 0; x < 1000; x += 1) {
+      expect(expMicro(x + 1)).toBeGreaterThan(expMicro(x));
+    }
+    for (let k = -15; k <= 15; k += 1) {
+      const boundary = Math.floor((k + 0.5) * 693_147);
+      for (let x = boundary - 10; x < boundary + 10; x += 1) {
+        expect(expMicro(x + 1)).toBeGreaterThanOrEqual(expMicro(x));
+      }
+    }
+    expect(expMicro(19_999_999)).toBeLessThan(expMicro(20_000_000));
   });
 });

@@ -22,10 +22,9 @@ const TICKS = 6000; // 5 minutes
 const SAMPLE_EVERY = 20; // 1 s
 const RESUPPLY_LIMIT = 120 * TPS; // continuous resupplying budget
 
-// Golden hash (ADR 0066: two-pass lifeline triage, cascading multi-node
-// coverage, non-export lifeline blackout & live-supply squad retreat):
-// rule/content changes may legitimately change it — update with reason.
-const GOLDEN_HASH = 'bb6a8d1783703f0e';
+// Golden hash (ADR 0067 + Round 3 structural/stat/MoveSpeed updates + layer
+// traits): rule/content changes may legitimately change it — update with reason.
+const GOLDEN_HASH = 'c3f285cefa47ca36';
 
 describe('match smoke (proto_01, balanced bot vs director)', () => {
   it('plays 5 minutes: hash golden, waves launch, sane unit state', () => {

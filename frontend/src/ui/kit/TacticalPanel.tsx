@@ -5,6 +5,7 @@ import { cx } from './cx';
 export function TacticalPanel({
   children,
   tone = 'mode',
+  variant = 'card',
   title,
   badge,
   headerActions,
@@ -14,6 +15,7 @@ export function TacticalPanel({
 }: {
   children: ReactNode;
   tone?: 'mode' | 'neutral' | 'preview' | 'danger' | 'warn' | undefined;
+  variant?: 'card' | 'capsule' | 'frameless' | undefined;
   title?: ReactNode | undefined;
   badge?: ReactNode | undefined;
   headerActions?: ReactNode | undefined;
@@ -27,6 +29,7 @@ export function TacticalPanel({
       className={cx(
         styles['panel'],
         styles[`tone-${tone}`],
+        styles[`variant-${variant}`],
         compact && styles['compact'],
         className,
       )}

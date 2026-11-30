@@ -1,5 +1,18 @@
 import { describe, expect, it } from 'vitest';
-import { contentId, toFactionId } from '../core/index';
+import {
+  FactionModifiersChannel,
+  FactionUnlocksChannel,
+  MILLI,
+  contentId,
+  isContentUnlocked,
+  readChannel,
+  snapshotFactionStat,
+  toFactionId,
+} from '../core/index';
+import type { EntityHandle } from '../core/index';
+import { COMBAT_INSPECTOR_ID, FireRate, MaxHealth } from '../features/combat/protocol';
+import type { CombatInspection } from '../features/combat/protocol';
+import { DenseUnitsChannel } from '../features/units/protocol';
 import { CONTROLLER_STREAM_ID } from '../kernel/index';
 import type { MatchSetup } from '../protocol/index';
 import { defaultSetup } from '../modes/assault/index';
@@ -115,6 +128,115 @@ describe('resolveSetup', () => {
     }
     expect(resolved.localQueue).toBeNull();
     expect(resolved.observer).toBe(toFactionId(1));
+  });
+
+  it('rejects an unknown stat in carryIn.modifiers', () => {
+    const setup = defaultSetup(1);
+    const f1 = setup.factions[0];
+    const f2 = setup.factions[1];
+    if (f1 === undefined || f2 === undefined) {
+      throw new Error('missing factions');
+    }
+    f2.vision = 'fog';
+    f1.carryIn.modifiers = [
+      {
+        stat: contentId('frontline_td:no.such.stat'),
+        op: 'rate_bp',
+        value: 1000,
+        source: contentId('frontline_td:tech.test'),
+      },
+    ];
+    const resolved = resolveSetup(setup);
+    expect('error' in resolved && resolved.error).toContain(
+      "unknown stat 'frontline_td:no.such.stat'",
+    );
+  });
+
+  it('wires carryIn.modifiers and carryIn.unlocks end-to-end into channels and sim stats', () => {
+    const setup = defaultSetup(1);
+    const f1 = setup.factions[0];
+    const f2 = setup.factions[1];
+    if (f1 === undefined || f2 === undefined) {
+      throw new Error('missing factions');
+    }
+    f2.vision = 'fog';
+    const unlockId = contentId('frontline_td:tech.laser');
+    f1.carryIn.unlocks = [unlockId];
+    f1.carryIn.modifiers = [
+      {
+        stat: contentId(MaxHealth.id),
+        op: 'rate_bp',
+        value: 5000,
+        source: contentId('frontline_td:tech.armor'),
+        tags: [contentId('frontline_td:kind.unit')],
+        visibility: 'faction',
+      },
+      {
+        stat: contentId(FireRate.id),
+        op: 'mult_bp',
+        value: 2500,
+        source: contentId('frontline_td:doctrine.blitz'),
+        visibility: 'all',
+      },
+    ];
+
+    const resolved = resolveSetup(setup);
+    expect('error' in resolved).toBe(false);
+    if ('error' in resolved) {
+      return;
+    }
+
+    resolved.sim.step();
+
+    const snap1 = resolved.sim.snapshot(toFactionId(1));
+    expect(isContentUnlocked(snap1, unlockId)).toBe(true);
+    expect(isContentUnlocked(snap1, 'frontline_td:tech.missing')).toBe(false);
+    expect(readChannel(snap1, FactionUnlocksChannel)?.unlocks).toEqual([unlockId]);
+    expect(readChannel(snap1, FactionModifiersChannel)?.byFaction[1]).toHaveLength(2);
+    expect(
+      snapshotFactionStat(snap1, toFactionId(1), MaxHealth, 1000, ['frontline_td:kind.unit']),
+    ).toBe(1500);
+    expect(snapshotFactionStat(snap1, toFactionId(1), FireRate, 10000)).toBe(12500);
+
+    // Observer-scoped visibility: faction 2 sees only faction 2's unlocks and 'all' modifiers.
+    const snap2 = resolved.sim.snapshot(toFactionId(2));
+    expect(isContentUnlocked(snap2, unlockId)).toBe(false);
+    expect(readChannel(snap2, FactionModifiersChannel)?.byFaction[1]?.map((m) => m.source)).toEqual(
+      ['frontline_td:doctrine.blitz'],
+    );
+
+    // Sim-side effect: faction 1 robot receives +50% MaxHealth and displays faction modifier attribution.
+    const db = loadContent();
+    const robot = db.units.byId('frontline_td:robot');
+    expect(robot).toBeDefined();
+    if (robot === undefined) {
+      return;
+    }
+    const dense = readChannel(snap1, DenseUnitsChannel);
+    expect(dense).not.toBeNull();
+    const idx = dense?.faction.findIndex((f) => f === 1) ?? -1;
+    expect(idx).toBeGreaterThanOrEqual(0);
+    const handle = (dense?.handles[idx] ?? 0) as EntityHandle;
+    const inspection = resolved.sim.inspect(toFactionId(1), handle);
+    expect(inspection).not.toBeNull();
+    expect(inspection?.modifiers).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          stat: MaxHealth.id,
+          op: 'rate_bp',
+          value: 5000,
+          scope: 'faction',
+        }),
+        expect.objectContaining({
+          stat: FireRate.id,
+          op: 'mult_bp',
+          value: 2500,
+          scope: 'faction',
+        }),
+      ]),
+    );
+    const combatSection = inspection?.sections[COMBAT_INSPECTOR_ID] as CombatInspection | undefined;
+    expect(combatSection?.max).toBe(Math.floor(robot.hp * MILLI * 1.5));
   });
 });
 

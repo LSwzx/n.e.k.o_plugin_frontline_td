@@ -49,6 +49,7 @@ function ruinStructures(handles: number[]): ConstructionStructures {
     state: Uint8Array.from(handles.map(() => STATE_RUIN)),
     progressBp: Uint16Array.from(handles.map(() => 0)),
     hpBp: Uint16Array.from(handles.map(() => 0)),
+    paidCostBp: Uint32Array.from(handles.map(() => 0)),
   };
 }
 

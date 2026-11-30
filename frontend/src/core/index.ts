@@ -5,6 +5,26 @@ export type { FactionId, FactionRelation } from './faction';
 export { NULL_HANDLE, packHandle, handleId, handleGeneration } from './handle';
 export type { EntityId, EntityHandle } from './handle';
 export { MILLI, floorDiv, lnMilli } from './int';
+export {
+  FactionModifiersChannel,
+  FactionUnlocksChannel,
+  defineStat,
+  getStatDef,
+  allStatDefs,
+  evaluateStat,
+  matchesSubjectTags,
+  snapshotFactionStat,
+  isContentUnlocked,
+} from './stats';
+export { formatModifierValue, summarizeStatModifiers } from './stats-format';
+export type {
+  ModifierOp,
+  StatDef,
+  FactionModifierInput,
+  FactionModifierEntry,
+  FactionModifiersSnapshot,
+  FactionUnlocksSnapshot,
+} from './stats';
 export { distance } from './geometry';
 export { hashCanonical } from './hash';
 export { createRngState, rngNextIntBelow } from './rng';
@@ -30,6 +50,7 @@ export type {
   EventDef,
   EventVisibility,
   Inspection,
+  InspectionModifierEntry,
   IntentDef,
   Serializable,
   SerializableTypedArray,

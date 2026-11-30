@@ -1,22 +1,30 @@
-// Combat components: Health (milli hp), Targetable (hit radius for range
-// checks) and Weapon (an instant-delivery emitter; target stores the last
-// acquired target handle, 0 = none, costCargo 0xFFFF = free), plus FireRate
-// stat for modifier-driven cooldown scaling (ADR 0013 / ADR 0031).
-import { defineComponent, defineStat } from '../../../kernel/index';
+// Combat components: Health (milli hp, current max, immutable baseMax),
+// Targetable (hit radius for range checks) and Weapon (an instant-delivery
+// emitter; target stores the last acquired target handle, 0 = none,
+// costCargo 0xFFFF = free), plus re-exported FireRate stat (ADR 0067).
+import { defineComponent } from '../../../kernel/index';
 
-export const FireRate = defineStat('frontline_td:combat.fire_rate');
+// Re-export FireRate from combat/protocol for back-compat.
+export { FireRate } from '../protocol';
 
+// Entity health component storing current hp, effective max, base max in milli hp,
+// and the last synced modifierEpoch + 1 (0 = force resync).
 export const Health = defineComponent('frontline_td:combat.health', {
   hp: 'i32',
   max: 'i32',
+  baseMax: 'i32',
+  syncedEpoch: 'u32',
 });
 
+// Spawn-only hit radius used for range checks.
 export const Targetable = defineComponent('frontline_td:combat.targetable', {
   radius: 'f64',
 });
 
+// Sentinel costCargo value denoting a zero-cost weapon.
 export const FREE_COST_CARGO = 0xffff;
 
+// Instant-delivery weapon component for units and defensive structures.
 export const Weapon = defineComponent('frontline_td:combat.weapon', {
   range: 'f64',
   damage: 'i32',

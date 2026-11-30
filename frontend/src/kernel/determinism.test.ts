@@ -56,9 +56,9 @@ describe('determinism (architecture §10)', () => {
       ticks: TICKS,
     });
     // Golden hash: update this literal only for intentional state changes.
-    // Changed for controllerStates: the save now carries per-controller
-    // serialized state (keyed by faction), so the hashed shape grew.
-    expect(result.hash).toBe('3463df842f13de07');
+    // Changed for ADR 0067: serializeState now persists tagSets, modifierEpoch,
+    // unlockEpoch, modifierDomains, and unlockDomains.
+    expect(result.hash).toBe('17c6405f37e2fe7d');
   });
 
   it('same scenario twice produces identical hash and command log', () => {
@@ -119,18 +119,52 @@ describe('determinism (architecture §10)', () => {
     expect(new Set(rawIds).size).toBeLessThan(rawIds.length);
   });
 
-  it('save at tick 0, restore, and step reproduces uninterrupted run', () => {
-    const simA = createSimulation(scenarioConfig(), [createExerciseModule()]);
+  it('save at tick 0, restore, and step reproduces uninterrupted run including onStart changedLayers', () => {
+    const InitLayer = defineGridLayer('frontline_td:test.init_layer', 'u8', {
+      perFaction: false,
+    });
+    const StepLayer = defineGridLayer('frontline_td:test.step_layer', 'u8', {
+      perFaction: false,
+    });
+    const makeLayerInitMod = (): SimModule => ({
+      id: 'frontline_td:test.init_layer_mod',
+      install(builder) {
+        const initW = builder.claimLayerWriter(InitLayer);
+        const stepW = builder.claimLayerWriter(StepLayer);
+        builder.onStart((ctx) => {
+          ctx.writeLayer(initW)[0] = 3;
+        });
+        builder.system({
+          id: 'frontline_td:test.init_layer_sys',
+          phase: 'capture_fog',
+          run(ctx) {
+            if (ctx.tick === 0) {
+              ctx.writeLayer(stepW)[0] = 9;
+            }
+          },
+        });
+      },
+    });
+
+    const cfg = { ...scenarioConfig(), grid: { width: 4, height: 4 } };
+    const simA = createSimulation(cfg, [createExerciseModule(), makeLayerInitMod()]);
+    expect(simA.changedLayers()).toEqual(['frontline_td:test.init_layer']);
     const save0 = simA.serialize();
-    const simB = restoreSimulation(scenarioConfig(), [createExerciseModule()], save0);
+    const simB = restoreSimulation(cfg, [createExerciseModule(), makeLayerInitMod()], save0);
 
     expect(simB.tick).toBe(0);
     expect(simB.snapshot(F1).tick).toBe(0);
+    expect(simB.changedLayers()).toEqual(['frontline_td:test.init_layer']);
     expect(simB.hash()).toBe(simA.hash());
 
     simA.step();
     simB.step();
     expect(simB.tick).toBe(1);
+    expect(simA.changedLayers()).toEqual([
+      'frontline_td:test.heat',
+      'frontline_td:test.step_layer',
+    ]);
+    expect(simB.changedLayers()).toEqual(simA.changedLayers());
     expect(simB.hash()).toBe(simA.hash());
   });
 

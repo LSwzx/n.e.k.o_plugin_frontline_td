@@ -11,6 +11,7 @@ import {
 import { pickGround, type Ray } from '../../../client/picking';
 import { useRuntimeStore } from '../../../client/runtime-store';
 import { HEIGHT_STEP } from '../../../client/world';
+import { isContentUnlocked } from '../../../core/index';
 import { useToastStore } from '../../../ui/toast-store';
 import { CancelCommand, PlaceCommand } from '../protocol';
 import {
@@ -45,6 +46,22 @@ const buildPlace = defineCanvasIntentHandler({
     }
     const ghostBefore = interaction.ghost;
     const { x, y } = centeredFootprint(ground.x, ground.y, resolved.footprint);
+    const latest = env.client.snapshots().latest;
+    if (!isContentUnlocked(latest, resolved.requiresUnlock)) {
+      if (!intent.blueprint) {
+        interaction.exitTool();
+      }
+      const dedupeKey =
+        useRuntimeStore.getState().stats?.paused === true ? 'rejected-paused' : 'rejected-locked';
+      useToastStore.getState().push(
+        'danger',
+        i18n.t('hud.rejected', {
+          reason: i18n.t('reason.locked', { defaultValue: i18n.t('hud.reject_reason.other') }),
+        }),
+        dedupeKey,
+      );
+      return;
+    }
     env.client.submit({
       type: PlaceCommand.type,
       payload: { kind, x, y, blueprint: intent.blueprint },
@@ -57,7 +74,6 @@ const buildPlace = defineCanvasIntentHandler({
     // While paused the sim does not step until resume, so surface client-side
     // visual confirmation (or an immediate rejection warning) right away.
     if (useRuntimeStore.getState().stats?.paused === true) {
-      const latest = env.client.snapshots().latest;
       if (latest !== null) {
         const view = makePlacementView(
           env.db,

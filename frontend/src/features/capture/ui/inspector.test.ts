@@ -48,6 +48,7 @@ describe('capture inspector subject', () => {
       state: Uint8Array.from([STATE_RUIN]),
       progressBp: Uint16Array.from([0]),
       hpBp: Uint16Array.from([0]),
+      paidCostBp: Uint32Array.from([0]),
     };
     const capturePoints: CapturePoints = {
       handles: Float64Array.from([300]),

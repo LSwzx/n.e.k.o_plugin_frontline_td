@@ -1,7 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { makeIsHostile } from '../../../client/hostility';
 import { loadContent } from '../../../content/index';
-import { toFactionId, toTick, type Snapshot } from '../../../core/index';
+import {
+  FactionModifiersChannel,
+  evaluateStat,
+  snapshotFactionStat,
+  toFactionId,
+  toTick,
+  type Snapshot,
+} from '../../../core/index';
+import { WeaponRange } from '../../combat/protocol';
 import {
   RoadWorksChannel,
   SalvageChannel,
@@ -81,6 +89,7 @@ function makeStructures(
     state: new Uint8Array(rows.map((r) => r.state ?? STATE_OPERATIONAL)),
     progressBp: new Uint16Array(rows.map(() => 10000)),
     hpBp: new Uint16Array(rows.map(() => 10000)),
+    paidCostBp: new Uint32Array(rows.map(() => 10000)),
   };
 }
 
@@ -433,5 +442,176 @@ describe('collectSelectionHighlights', () => {
     // 1 from focus (handle 200) + 8 from selected (201..208) = 9 circles total.
     expect(res.circles).toHaveLength(9);
     expect(res.circles.filter((c) => c.cx === 0.5 && c.cy === 1.5)).toHaveLength(1);
+  });
+
+  it('scales unit and structure weapon range circles via WeaponRange and SubjectTags parity', () => {
+    const turret = db.structures.byId('frontline_td:turret');
+    const robot = db.units.byId('frontline_td:robot');
+    if (turret?.weapon === undefined || robot?.weapon === undefined) {
+      throw new Error('missing turret or robot weapon definition');
+    }
+    const turretBaseRange = turret.weapon.range;
+    const robotBaseRange = robot.weapon.range;
+    const structures = makeStructures([
+      { handle: 10, id: 'frontline_td:turret', x: 4, y: 5, faction: 1 },
+      { handle: 11, id: 'frontline_td:turret', x: 10, y: 5, faction: 2 },
+    ]);
+    const denseUnits: DenseUnits = {
+      handles: new Float64Array([101]),
+      x: new Float32Array([3.2]),
+      y: new Float32Array([4.8]),
+      kind: new Uint16Array([robot.index]),
+      faction: new Uint16Array([1]),
+      moving: new Uint8Array([0]),
+      hpBp: new Uint16Array([10000]),
+      energyBp: new Uint16Array([10000]),
+    };
+    const snap = makeSnapshot({
+      channels: {
+        [StructuresChannel.id]: structures,
+        [DenseUnitsChannel.id]: denseUnits,
+        [FactionModifiersChannel.id]: {
+          epoch: 2,
+          byFaction: {
+            1: [
+              {
+                domain: 'frontline_td:test',
+                stat: WeaponRange.id,
+                op: 'rate_bp',
+                value: 10000,
+                source: 'frontline_td:test.turret_optics',
+                tags: ['frontline_td:role.turret'],
+                visibility: 'faction',
+              },
+              {
+                domain: 'frontline_td:test',
+                stat: WeaponRange.id,
+                op: 'add',
+                value: 2,
+                source: 'frontline_td:test.unit_optics',
+                tags: ['frontline_td:kind.unit'],
+                visibility: 'faction',
+              },
+            ],
+          },
+        },
+      },
+    });
+
+    const turretRes = collectSelectionHighlights(
+      baseInput({ snapshot: snap, hovered: { kind: 'own_structure', handle: 10 } }),
+    );
+    const expectedTurretRange = snapshotFactionStat(
+      snap,
+      1,
+      WeaponRange,
+      turretBaseRange,
+      turret.tags,
+    );
+    expect(expectedTurretRange).toBe(evaluateStat(WeaponRange, turretBaseRange, 0, 10000, []));
+    expect(expectedTurretRange).toBeGreaterThan(turretBaseRange);
+    expect(turretRes.circles).toEqual([
+      { cx: 4.5, cy: 5.5, radius: expectedTurretRange, kind: 'weapon_own' },
+    ]);
+
+    // Hostile turret without faction 2 modifiers keeps base range.
+    const hostileTurretRes = collectSelectionHighlights(
+      baseInput({ snapshot: snap, pinned: { kind: 'hostile_structure', handle: 11 } }),
+    );
+    expect(hostileTurretRes.circles).toEqual([
+      { cx: 10.5, cy: 5.5, radius: turretBaseRange, kind: 'weapon_hostile' },
+    ]);
+
+    // Own robot receives only the kind.unit +2 add modifier, not the role.turret modifier.
+    const units = new Map([[101, { x: 3.2, y: 4.8, faction: 1 }]]);
+    const unitRes = collectSelectionHighlights(
+      baseInput({ snapshot: snap, units, pinned: { kind: 'own_unit', handle: 101 } }),
+    );
+    const expectedRobotRange = snapshotFactionStat(
+      snap,
+      1,
+      WeaponRange,
+      robotBaseRange,
+      robot.tags,
+    );
+    expect(expectedRobotRange).toBe(robotBaseRange + 2);
+    expect(unitRes.circles).toEqual([
+      { cx: 3.2, cy: 4.8, radius: expectedRobotRange, kind: 'weapon_own' },
+    ]);
+  });
+
+  it('never emits a weapon range circle for unarmed units even with flat +WeaponRange buffs, and checks MIN_UNIT_RANGE_CIRCLE after evaluation', () => {
+    const robot = db.units.byId('frontline_td:robot');
+    const crawler = db.units.byId('frontline_td:crawler');
+    if (robot === undefined || crawler === undefined) {
+      throw new Error('missing robot or crawler');
+    }
+    const unarmedRobot = {
+      id: robot.id,
+      index: robot.index,
+      cellsPerTick: robot.cellsPerTick,
+      radius: robot.radius,
+      movementClass: robot.movementClass,
+      hp: robot.hp,
+      vision: robot.vision,
+      visual: robot.visual,
+      tags: robot.tags,
+    };
+    const customDb = {
+      ...db,
+      units: {
+        ...db.units,
+        list: db.units.list.map((u) => (u.id === robot.id ? unarmedRobot : u)),
+        byId: (id: string) => (id === robot.id ? unarmedRobot : db.units.byId(id)),
+        byIndex: (idx: number) => (idx === robot.index ? unarmedRobot : db.units.byIndex(idx)),
+      },
+    };
+    const denseUnits: DenseUnits = {
+      handles: new Float64Array([101, 102]),
+      x: new Float32Array([3.2, 6.4]),
+      y: new Float32Array([4.8, 7.2]),
+      kind: new Uint16Array([robot.index, crawler.index]),
+      faction: new Uint16Array([1, 1]),
+      moving: new Uint8Array([0, 0]),
+      hpBp: new Uint16Array([10000, 10000]),
+      energyBp: new Uint16Array([10000, 0xffff]),
+    };
+    const snap = makeSnapshot({
+      channels: {
+        [DenseUnitsChannel.id]: denseUnits,
+        [FactionModifiersChannel.id]: {
+          epoch: 2,
+          byFaction: {
+            1: [
+              {
+                domain: 'frontline_td:test',
+                stat: WeaponRange.id,
+                op: 'add',
+                value: 5,
+                source: 'frontline_td:test.flat_optics',
+                tags: ['frontline_td:kind.unit'],
+                visibility: 'faction',
+              },
+            ],
+          },
+        },
+      },
+    });
+    const units = new Map([
+      [101, { x: 3.2, y: 4.8, faction: 1 }],
+      [102, { x: 6.4, y: 7.2, faction: 1 }],
+    ]);
+
+    // Unarmed unit stays suppressed despite +5 WeaponRange buff.
+    const unarmedRes = collectSelectionHighlights(
+      baseInput({ db: customDb, snapshot: snap, units, pinned: { kind: 'own_unit', handle: 101 } }),
+    );
+    expect(unarmedRes.circles).toEqual([]);
+
+    // Armed melee unit (base 0.6 > 0) buffed above MIN_UNIT_RANGE_CIRCLE (5.6 >= 1.5) shows circle.
+    const crawlerRes = collectSelectionHighlights(
+      baseInput({ db: customDb, snapshot: snap, units, pinned: { kind: 'own_unit', handle: 102 } }),
+    );
+    expect(crawlerRes.circles).toEqual([{ cx: 6.4, cy: 7.2, radius: 5.6, kind: 'weapon_own' }]);
   });
 });

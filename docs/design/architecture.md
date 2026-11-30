@@ -192,9 +192,10 @@ frontline_td/
 ### 6.3 前端目录（功能优先）
 ```text
 frontend/src/
-├── core/        branded 类型、实体句柄（ID + 代数）、确定性数学、RNG 流
-├── kernel/      模拟基础设施：世界、组件注册、阶段调度、意图队列、事件队列、
-│                修正值管线、句柄校验
+├── core/        branded 类型、实体句柄（ID + 代数）、确定性数学与定点曲线、RNG 流、
+│                统计量注册（StatDef 含展示元数据）与三段式修饰求值/汇总
+├── kernel/      模拟基础设施：世界、组件注册、阶段调度、意图/事件队列、修饰与解锁单写者域、
+│                SubjectTags 驻留、onAfterStructural/bindStat 钩子、句柄校验
 ├── features/<x>/  capture, combat, construction, logistics, movement, pathing,
 │   ├── sim/        规则（进 Worker）       production, selection, squads, terrain, units, vision
 │   ├── rules/      纯规则，sim 与客户端共用
@@ -207,10 +208,10 @@ frontend/src/
 ├── modes/<mode>/  玩法装配：参与阵营、控制者、开局状态、胜负条件（当前只有 assault）
 ├── content/     内容数据（建筑、怪物、地图）+ 拼装 schema + 校验
 ├── protocol/    拼装各功能通道 + 编解码
-├── runtime/     Worker 入口、时钟与变速、快照缓冲
-├── client/      快照读取/插值/事件驱动订阅（use-snapshot.ts）、地形高程采样（world.ts）、拾取数学（picking.ts）、画布输入状态（canvas-input.ts）、贡献点注册表协议（contributions.ts）、截图模式（capture-mode.ts）、小地图底图与几何（minimap-model.ts）、客户端交互/选择/检视/镜头状态与集中会话重置
+├── runtime/     Worker 入口、时钟与变速、快照缓冲与图层/epoch 通道差量投递
+├── client/      快照读取/插值/差量重组/事件驱动订阅（use-snapshot.ts）、地形高程采样（world.ts）、拾取数学（picking.ts）、画布输入状态（canvas-input.ts）、贡献点注册表协议（contributions.ts）、截图模式（capture-mode.ts）、小地图底图与几何（minimap-model.ts）、客户端交互/选择/检视/镜头状态与集中会话重置
 ├── render/      渲染公共设施：画布（GameCanvas）、轨道镜头与 Dolly-Zoom 过渡（camera/、camera-transition.ts）、主题与后处理（theme/、PostEffects）、阴影/雾与覆盖层 uniforms（cover-uniforms.ts、shaders.ts）、线缓冲（line-buffer.ts）、实例写入与 GPU 性能探针
-├── ui/          8 槽位战术 HUD 外壳（HudShell）、右侧工具栏（RightRail）、快捷键引导栏（KeyGuideRail）、战略小地图（Minimap）、战情检视器（inspector/）与离线原语组件库（kit/）
+├── ui/          8 槽位战术 HUD 外壳（HudShell）、右侧工具栏（RightRail）、快捷键引导栏（KeyGuideRail）、战略小地图（Minimap）、战情检视器（inspector/，经 StatDef 元数据与 core/stats 保持功能无关）与离线原语组件库（kit/）
 ├── input/       键鼠 → 意图 → 命令
 ├── i18n/        zh-CN / en 文案与类型化取词
 ├── host/        NEKO 桥接（显示模式；以后接解说）
@@ -268,21 +269,24 @@ frontend/src/
 新武器 = 新数据组合；只有新投送方式才需要在战斗模块新增系统。
 
 ### 6.10 建造
-- 下令即创建建筑实体，挂 `UnderConstruction`（进度）；所需材料作为工地的 `CargoStore`，由物流网按"建造"类别送达（ADR 0025）。实现约定见 [ADR 0029](../adr/0029-construction-implementation.md)：蓝图预订、激活排队、拆除残骸、道路工程分段施工。
+- 下令即创建建筑实体，挂 `UnderConstruction`（以毫工为单位累加建造进度）；所需材料作为工地的 `CargoStore`，由物流网按"建造"类别送达（ADR 0025）。实现约定见 [ADR 0029](../adr/0029-construction-implementation.md) 与 [ADR 0067](../adr/0067-global-stat-curves-modifier-and-unlock-domains.md)：蓝图预订、激活排队并重验解锁（`requiresUnlock`）、`BuildCost` 统一基点缩放（含工地、道路段与建造菜单）、`StructuresChannel.paidCostBp` 同步实付拆解上限、拆除残骸、道路工程分段施工。
 - 下令时即占格、挡路、可被攻击；正常运转的系统通过查询排除建造中的实体（`OPERATIONAL_EXCLUDE`）。
 - 修复、升级复用同一机制，物流优先级（生命线固定最高，修复、建造、生产可调）自然成立（修复与升级尚未实现，可调优先级只有建造、生产两档）。
 
 ### 6.11 修正值管线
-Rogue 奖励、前哨加成、相邻加成、补给不足减益、驻防加成等统一走「属性 = 基础值 + 修正值叠加」管线，归 kernel，叠加顺序确定。各功能不得各自实现一套。
+Rogue 奖励、前哨加成、相邻加成、补给不足减益、驻防加成、开局携带修饰与科技词条等统一走「三段式全局数值管线（`add -> curve(rate_bp) -> BigInt mult_bp`）」，核心求值与展示汇总在 `core/stats.ts`、域与缓存管理归 kernel，叠加顺序与定量行为确定（[ADR 0067](../adr/0067-global-stat-curves-modifier-and-unlock-domains.md)）。各功能不得各自实现一套。
 
-实现（M3，约定见 [ADR 0031](../adr/0031-combat-modifiers-inspect.md)）：修正值本身就是组件——`defineModifier(id, stat, op)` 注册一个 `{value: i32}` 的 `ComponentRef`，挂在实体上即生效，由所属模块 `claimWriter` 后用常规组件操作增删写，序列化与销毁清理由组件机制保证。系统用 `ctx.stat(stat, id, base)` 读有效值：加值项求和、基点乘项合成一个钳制到 ≥0 的乘数（`combineStat` 只做倍率合成；目前只有 `MoveSpeed` 一个统计量，战斗尚未经 `ctx.stat` 读修正值，ADR 0043）。`ctx.modifiersOf(id)` 给出按（属性 ID，来源 ID）排序的生效来源。UI 的实体详情走 `Simulation.inspect`：各模块注册只读 inspector 提供分节，内核汇总修正来源与各分节，随快照发往客户端；inspect 不改变模拟状态。
+实现（M3 起见 [ADR 0031](../adr/0031-combat-modifiers-inspect.md)，全局管线与域扩展见 [ADR 0067](../adr/0067-global-stat-curves-modifier-and-unlock-domains.md)）：
+- 统计量由所属功能的 `protocol.ts` 通过 `defineStat(id, spec?)` 声明（规范等价定义幂等），显式定义与 SoA `i32`/`u32` 存储位宽及物理上限对齐的 `min`/`max` 上下界（如 `MoveSpeed` 统一为整数 milli-cells/s 并受地形单步上限 `max: 20_000` 约束），并自带展示元数据（`lowerIsBetter`、`displayUnit`）；`core/stats.ts` 提供 `BigInt` 顺序无关汇总、单项格式化与三段式净效应汇总辅助，使 `ui/` 壳层无需感知具体功能或玩法统计量即可渲染检视器归因。
+- 实体级修饰通过 `defineModifier(id, stat, op)` 注册为 `{value: i32}` 组件由所属模块 `claimWriter` 后增删写（kernel 通过 `activeEntityModCounts` 为无实体修饰的统计量走快速路径，配合 `ctx.hasEntityModifier` 与组件 `syncedEpoch` 实现无状态上限同步）；阵营级定向修饰与局内解锁通过 `claimModifierDomain` / `claimUnlockDomain` 单写者域按开放 `ContentId` 能力标签（`SubjectTags` 契约组件与 `BigInt` 累加的 `(faction, tagSet, stat)` 桶缓存，空写入不推进 epoch）注入，并通过内置通道 `FactionModifiersChannel` / `FactionUnlocksChannel` 经 `per-observer` epoch 门控差量同步（各观察者仅在己方可见条目变化时递增通道 epoch，隔离战争迷雾下他方隐蔽修饰/解锁变动）给客户端与控制者实现同构求值。
+- 派生上限与结构后置模块通过 `builder.onAfterStructural` 在结构变更后立即对齐缓存上限（如 `Health.max` 与 `CargoStore.cap`，区分出生一次性 `SLOT_SPAWN_FILLED` 填满与运行期货物守恒）并即时完成 `SiteStore` → 运营 `CargoStore` 转换；系统用 `ctx.stat(stat, id, base)` 汇总阵营域与实体组件并执行三段式求值与夹紧量化；`ctx.modifiersOf(id)` 与 `Simulation.inspect` 结合 `builder.bindStat` 的组件相关性门控返回合并后的实体级与阵营级来源清单。
 
 ### 6.12 内容与地图格式
 - 内容用 TS 数据 + `satisfies` 做类型约束，构建时校验。
 - 所有内容属于内容包，本体是包 `frontline_td`，与将来的 mod 走同一条加载管线。内容 ID 为 `包ID:名字`，发布后不改；模拟内部用加载时分配的数字索引，以存档只存字符串 ID 为长期目标（ADR 0022）。修改其他包的内容须写显式补丁（ADR 0022）。
-- 对局启动参数 MatchSetup 是回放、存档、无头测试、将来 PVP 的统一开局描述（ADR 0022）。
+- 对局启动参数 MatchSetup 是回放、存档、无头测试、将来 PVP 的统一开局描述，支持通过 `factions[].carryIn` 注入开局 `unlocks` 与 `modifiers`（[ADR 0022](../adr/0022-match-setup-content-ids-packs.md)、[ADR 0067](../adr/0067-global-stat-curves-modifier-and-unlock-domains.md)）。
 - 地图格式是契约：地形各层、进攻轴线与出怪点、前哨、初始物流节点，带 `formatVersion`。原型的固定地图按此格式手写；将来的编辑器、生成器、外部工具导入都只是"产出此格式"的来源。
-- 局内解锁状态（"本局可用内容"）由占领模块写入，建造、小队模块读取。（存档当前保存 u16 内容索引，与内容版本绑定；包补丁、别名与局内解锁尚未实现，ADR 0014、0022 实现：部分）
+- 原型支持开放 `ContentId` 能力标签（加载期自动派生并支持显式 `tags`）与 `requiresUnlock`，由解锁域（含 `carryIn.unlocks`）写入、建造/生产/UI 消费（[ADR 0014](../adr/0014-data-driven-boundaries.md)、[ADR 0067](../adr/0067-global-stat-curves-modifier-and-unlock-domains.md)；存档当前保存 u16 内容索引，包补丁与别名尚未实现）。
 
 ### 6.13 客户端
 - 渲染层在 `useFrame` 中直接读快照缓冲、更新 InstancedMesh 与缓冲区，**不经过 React state 或 zustand**。R3F 组件只表达结构稳定的东西：地形、建筑分组、灯光、镜头、信息层。`render/` 与 `features/*/render/` 的命令式 Three.js 资源（`BufferGeometry`、`Material`、`CanvasTexture`、`DataTexture`、`LineBuffer`）遵守统一的 `.dispose()` 生命周期，在卸载或容量重建前显式释放（[ADR 0050](../adr/0050-tactical-sandbox-rendering-and-gpu-lifecycle.md)）；全图动态 `<instancedMesh>` / `<lineSegments>` 批次统一显式声明 `frustumCulled={false}` 并由 ESLint `renderCullingBlock` 守门（[ADR 0051](../adr/0051-scene-culling-depth-precision-and-decal-stack.md)）。
@@ -325,18 +329,19 @@ Rogue 奖励、前哨加成、相邻加成、补给不足减益、驻防加成�
 
 ### 7.1 总体
 1. **依赖单向流动**，由工具强制。模拟层不知道画面存在，画面不能改模拟状态。
-2. **唯一契约**：模拟层与外界只经由协议（命令、快照、事件）交互。
+2. **唯一契约与传输层差量**：模拟层与外界只经由协议（命令、快照、事件）交互。内核始终产出语义完整的观察者快照；差量传输严格收口在 `runtime/worker-handler` 与 `client/sim-client` 边界，涵盖脏网格图层差量以及 `FactionModifiersChannel` / `FactionUnlocksChannel` 的 `per-observer` epoch 门控通道差量（仅观察者可见载荷变化才递增通道 epoch，未变时省略发送、客户端复用上帧引用）。
 3. **配置驱动**：加内容尽量只加数据。
 4. **索引由代码生成，人只写"为什么"**。
 5. **目标不是"一次设计正确"，而是"错的地方影响小、改起来便宜，腐化一出现就被发现"**。
 
 ### 7.2 模块协作
-1. **契约组件**：放在 kernel，数量少、稳定。组件默认归属某个模块，**两个以上模块确实需要**时才升级为契约组件。例：`Faction`、`InWorld`、`UnderConstruction`。`CargoStore` 归 logistics 所有，但任何实体挂上它就会被物流网补充，物流模块不知道塔、小队、工厂是什么——跨模块共享不必进 kernel。
-2. **单一写者**：每个组件只有所属模块能写；组件存储不导出，外部只拿 `readonly` 视图（类型层面强制）。
+1. **契约组件**：放在 kernel，数量少、稳定。组件默认归属某个模块，**两个以上模块确实需要**时才升级为契约组件。例：`Faction`、`InWorld`、`UnderConstruction`、`SubjectTags`（`claimWriter` 禁止功能模块改写 `Faction` / `InWorld` / `SubjectTags`）。`CargoStore` 归 logistics 所有，但任何实体挂上它就会被物流网补充，物流模块不知道塔、小队、工厂是什么——跨模块共享不必进 kernel。
+2. **单一写者**：每个组件与修饰/解锁域只有所属模块能写；组件存储不导出，外部只拿 `readonly` 视图（类型层面强制）。
 3. **意图 → 结算**：争用状态（血量、资源、格子占用、物流分配）由各系统提交意图，所属模块在固定阶段统一结算。伤害结算是固定顺序管线：基础值 → 修正值 → 抗性 → 护盾 → 血量；新机制以声明方式插入阶段。
-4. **事件只通知"已经发生"**：需要答案时调用对方公开查询函数。事件在阶段边界统一处理，处理中产生的新事件进入下一阶段；不递归、不在同一阶段内连锁。
-5. **窄查询接口**：跨模块读取经由公开函数，不读对方内部数据。
-6. **跨 tick 只保存句柄**（ID + 代数），使用前经 kernel 校验有效性；禁止跨 tick 保存原始实体 ID。
+4. **结构后置同步与相关性归因生命周期**：派生上限同步（如 `Health.max`、`CargoStore.cap`）通过 `builder.onAfterStructural` 在结构变更落盘后运行，钩子内禁止再次触发结构、域或事件变更；统计量通过 `builder.bindStat` 声明实体组件相关性以过滤检视器归因，通过 `StatDef` 自带 `lowerIsBetter` / `displayUnit` 元数据供 `core/stats` 与壳层 UI 消费（保持壳层零功能/模式知识）。
+5. **事件只通知"已经发生"**：需要答案时调用对方公开查询函数。事件在阶段边界统一处理，处理中产生的新事件进入下一阶段；不递归、不在同一阶段内连锁。
+6. **窄查询接口**：跨模块读取经由公开函数，不读对方内部数据。
+7. **跨 tick 只保存句柄**（ID + 代数），使用前经 kernel 校验有效性；禁止跨 tick 保存原始实体 ID。
 
 ### 7.3 代码
 1. **系统按组件查询，禁止判断内容 ID 或"种类"字符串**（lint 强制）。需要特殊行为时新增组件或具名行为，由数据引用。
@@ -463,7 +468,7 @@ TS strict、ESLint、Prettier、Vitest、dependency-cruiser、knip、Playwright�
 | 许可证：维持 MIT 还是改用 copyleft（设计清单 A7 未定，见 [ADR 0033](../adr/0033-design-checklist-referenced-items.md)） | 先维持 MIT（MIT 代码可并入将来的 GPL 版本，反向则需全体贡献者同意）；接受外部贡献前定下 |
 | 中立据点（开局无归属、可被双方夺取；玩家可建据点） | 以后；当前版本据点全部开局归敌方（ADR 0038） |
 | 机器人攻占据点 | 以后；对拍机器人尚不占点，平衡数据主要量机器人短板（ADR 0038） |
-| 局外科技占位 | 待讨论；M5 未做（用户决定），接入方式仍按 MatchSetup 设想 |
+| 局外科技占位 | `MatchSetup.factions[].carryIn.unlocks`/`modifiers` 注入与前后端消费已就位（[ADR 0067](../adr/0067-global-stat-curves-modifier-and-unlock-domains.md)）；局外持久化与前端科技界面待定 |
 | 嵌套编组（小队套小队） | 以后；M4 小队是单层（ADR 0034） |
 | 延迟效果队列（ADR 0021） | 已实现但尚无生产使用方；首个使用方出现前保留 |
 | 平衡：开局 rush 过快（24 机器人约 1 分钟破 hive，eval 数据见 ADR 0037） | M4 用户决定不调数值；M5 数据（ADR 0038）显示据点驻军已让该缺口消失，整体数值仍有意未调 |

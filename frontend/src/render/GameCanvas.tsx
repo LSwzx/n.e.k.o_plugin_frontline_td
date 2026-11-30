@@ -24,7 +24,7 @@ import type { PanTracker } from '../input/pan';
 import { installPointer } from '../input/pointer';
 import styles from './GameCanvas.module.css';
 import { CameraRig } from './camera/CameraRig';
-import { effectComposerRef } from './composer-ref';
+import { activeSceneCameraRef, effectComposerRef } from './composer-ref';
 import { installGpuInstrumentation, type GpuInstrumentation } from './gpu-instrument';
 import { createCoverUniforms } from './cover-uniforms';
 import type { SceneContext, SceneLayerDef } from './scene';
@@ -81,8 +81,11 @@ function publishPerfStats(
   ms: number,
 ): void {
   const info = gl.info;
+  const frameMs = ms / frames;
+  const fps = ms > 0 ? Math.round((frames * 1000) / ms) : 0;
   useUiStore.getState().setRenderStats({
-    frameMs: ms / frames,
+    fps,
+    frameMs,
     drawCalls: info.render.calls,
     triangles: info.render.triangles,
     lines: info.render.lines,
@@ -113,7 +116,7 @@ function PerfProbe() {
   const gl = useThree((s) => s.gl);
   const scene = useThree((s) => s.scene);
   const gpuPerObject = useUiStore((s) => s.gpuPerObject);
-  const acc = useRef({ frames: 0, ms: 0 });
+  const acc = useRef({ initialized: false, frames: 0, ms: 0 });
   const instr = useRef<GpuInstrumentation | null>(null);
   useEffect(() => {
     const installed = installGpuInstrumentation(gl, () => effectComposerRef.current, scene, {
@@ -131,22 +134,26 @@ function PerfProbe() {
     instr.current?.setPerObject(gpuPerObject);
   }, [gpuPerObject]);
   // Frame begin runs before every other subscriber; frame end runs after
-  // the composer's render (priority 1), so 'frame' brackets all GPU work.
+  // EffectComposer's render (priority 1) so gl.info covers the whole frame.
+  // Because any positive-priority subscriber disables R3F's built-in render,
+  // explicitly render when EffectComposer is absent (software WebGL fallback).
   useFrame(() => {
     instr.current?.beginFrame();
   }, -1000);
   useFrame((state, delta) => {
+    if (effectComposerRef.current === null) {
+      state.gl.render(state.scene, activeSceneCameraRef.current ?? state.camera);
+    }
+    instr.current?.endFrame();
     const a = acc.current;
     a.frames += 1;
     a.ms += delta * 1000;
-    if (a.ms >= PERF_WINDOW_MS) {
+    if (!a.initialized || a.ms >= PERF_WINDOW_MS) {
       publishPerfStats(state.gl, instr.current, a.frames, a.ms);
+      a.initialized = true;
       a.frames = 0;
       a.ms = 0;
     }
-  });
-  useFrame(() => {
-    instr.current?.endFrame();
   }, 1000);
   return null;
 }

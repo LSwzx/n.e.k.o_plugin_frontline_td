@@ -21,9 +21,11 @@ export function ProductionSection({
     <div className={styles['section']}>
       <div className={styles['kvRow']}>
         <span className={styles['kvLabel']}>{t('panel.production')}</span>
-        <span
-          className={styles['kvValue']}
-        >{`${t(`prod.${p.state}`, { defaultValue: p.state })}${p.total > 0 ? ` (${p.progress}/${p.total})` : ''}`}</span>
+        <span className={p.state === 'locked' ? styles['warnText'] : styles['kvValue']}>
+          {p.state === 'locked'
+            ? t('prod.locked')
+            : `${t(`prod.${p.state}`, { defaultValue: p.state })}${p.total > 0 ? ` (${p.progress}/${p.total})` : ''}`}
+        </span>
       </div>
       {p.nextUnit !== undefined && p.nextUnit !== '' && (
         <div className={styles['accentText']}>

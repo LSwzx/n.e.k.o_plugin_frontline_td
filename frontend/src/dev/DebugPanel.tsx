@@ -1,7 +1,6 @@
 // Flow debug telemetry panel (dev only, topLeft below ToastStack):
 // tick, speed, tick rate, entity count, top systems by avg time,
 // last worker error, and pause / speed step controls.
-import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useRuntimeStore } from '../client/runtime-store';
 import type { SimClient } from '../client/sim-client';
@@ -43,27 +42,6 @@ export function DebugPanel({
   const setGpuPerObject = useUiStore((state) => state.setGpuPerObject);
   const hiddenSceneLayers = useUiStore((state) => state.hiddenSceneLayers);
   const setSceneLayerHidden = useUiStore((state) => state.setSceneLayerHidden);
-  const [fps, setFps] = useState(0);
-
-  useEffect(() => {
-    let frames = 0;
-    let last = performance.now();
-    let raf = 0;
-    const loop = (now: number) => {
-      frames += 1;
-      const dt = now - last;
-      if (dt >= 500) {
-        setFps(Math.round((frames * 1000) / dt));
-        frames = 0;
-        last = now;
-      }
-      raf = requestAnimationFrame(loop);
-    };
-    raf = requestAnimationFrame(loop);
-    return () => {
-      cancelAnimationFrame(raf);
-    };
-  }, []);
 
   const systems = (stats?.systems ?? [])
     .slice()
@@ -103,7 +81,7 @@ export function DebugPanel({
         </div>
         <div className={styles['row']}>
           <span className={styles['label']}>{t('dev.fps')}</span>
-          <span className={styles['value']}>{fps}</span>
+          <span className={styles['value']}>{renderStats?.fps ?? 0}</span>
         </div>
         <div className={styles['row']}>
           <span className={styles['label']}>{t('dev.frame_ms')}</span>
