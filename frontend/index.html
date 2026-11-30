@@ -4,6 +4,10 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>frontline_td</title>
+    <!-- Empty data URI: a declared icon stops the browser's implicit
+         /favicon.ico request, which 404s under the static panel and logged a
+         console error in every e2e page. -->
+    <link rel="icon" href="data:," />
   </head>
   <body>
     <div id="root"></div>
