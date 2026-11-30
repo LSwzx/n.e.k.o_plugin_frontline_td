@@ -781,32 +781,52 @@ describe('squads AI', () => {
     expect(distance(w.pos(0).x, w.pos(0).y, 18.5, 6.5)).toBeLessThan(3);
   });
 
-  it('resupply skips disconnected zero-reserve station for live warehouse coverage and survives 0-energy crawl + restore', () => {
-    const empty = (c: unknown, init: Record<string, number>) =>
-      c === CargoStore && (init['cap0'] ?? 0) > 0 ? { ...init, amt0: 0, since0: 1 } : init;
+  // Battery level is planted on the robot's lifeline energy slot. `empty`
+  // reproduces a blackout, `lowBattery` keeps it mobile so the retreat path
+  // itself stays under test (blackout is now a hard stop, ADR 0067).
+  const empty = (c: unknown, init: Record<string, number>) =>
+    c === CargoStore && (init['cap0'] ?? 0) > 0 ? { ...init, amt0: 0, since0: 1 } : init;
+  const lowBattery = (c: unknown, init: Record<string, number>) =>
+    c === CargoStore && (init['cap0'] ?? 0) > 0
+      ? { ...init, amt0: Math.floor((init['cap0'] ?? 0) / 4), since0: 1 }
+      : init;
+
+  function resupplyWorld(
+    transform: (c: unknown, init: Record<string, number>) => Record<string, number>,
+  ) {
     const energyIdx = loadContent().cargos.byId('frontline_td:energy')?.index ?? 0;
     const f1 = toFactionId(1);
     // Left (x=1): connected main_base (even starting with 0 warehouse energy stock
     // so warehouseReachable must not oscillate). Right (x=24): isolated empty depot.
-    // Robot at (16, 10) is closer to (24, 10) depot than (1, 10) base's edge,
-    // and starts at 0 energy so it must crawl back toward main_base at 10% speed
-    // rather than retreating into the isolated empty depot.
+    // The robot at (16, 10) sits closer to the isolated depot than to the base.
     const opts = {
       entities: [
         { parts: structureInit(BASE, 1, 8) },
         { parts: structureInit(DEPOT, 24, 9) },
-        { parts: robotInit(ROBOT, 16, 10, empty), faction: 1 },
+        { parts: robotInit(ROBOT, 16, 10, transform), faction: 1 },
       ],
       starts: [{ faction: f1, units: [], stock: new Map([[energyIdx, 0]]) }],
     };
     const w = world(opts);
     w.issue('frontline_td:squads.create', { units: [Number(w.handles[2])] });
     w.issue('frontline_td:squads.order', { squad: 1, kind: 'advance', x: 20, y: 10 });
-    run(w, 120);
-    // Crawled west toward main_base instead of east toward the empty depot.
-    expect(w.pos(2).x).toBeLessThan(16);
+    return { w, opts };
+  }
 
-    // Mid-cycle serialize / restore keeps resupplyCovered deterministic.
+  it('resupply retreats a low-battery unit toward live coverage, not the isolated depot', () => {
+    const { w } = resupplyWorld(lowBattery);
+    run(w, 120);
+    // Moved west toward main_base instead of east toward the empty depot.
+    expect(w.pos(2).x).toBeLessThan(16);
+  });
+
+  it('a blacked-out unit stays put and keeps that state across save/restore', () => {
+    const { w, opts } = resupplyWorld(empty);
+    const start = w.pos(2).x;
+    run(w, 120);
+    // Hard stop: no crawl home, the order cannot be executed on 0 energy.
+    expect(w.pos(2).x).toBe(start);
+
     const saved = w.sim.serialize();
     const wCopy = world(opts);
     const restored = restoreSimulation(wCopy.config, wCopy.modules, saved);

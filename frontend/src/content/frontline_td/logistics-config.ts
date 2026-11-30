@@ -11,7 +11,11 @@ export const logisticsConfig: LogisticsConfigContent = {
   vehicle: { load: 5, speed: 5 },
   lowThresholdBp: 3000,
   lowSpeedBp: -7500,
-  emptySpeedBp: -9000,
+  // Empty battery is a hard stop: at mult_bp -10000 the stage-3 product is
+  // zero, so no add / rate_bp / mult_bp bonus can revive a blackout unit.
+  // Consequence: a unit that runs dry outside coverage can never move again,
+  // which removes the old "crawl home at 10%" recovery loop.
+  emptySpeedBp: -10000,
   hpBandsBp: [
     { aboveBp: 2000, factorBp: 2500 },
     { aboveBp: 5000, factorBp: 5000 },
