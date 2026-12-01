@@ -1,7 +1,7 @@
-// Base-pack logistics parameters (ADR 0025 / ADR 0066). Cycle is 1 s of
-// sim time; vehicles carry 5 units per trip at 5 cells/s; the low-energy
-// band slows movers to 25% and empty leaves 10% emergency crawl speed
-// (−9000 bp) while weapon FireRate drops to 0 (−10000 bp).
+// Base-pack logistics parameters (ADR 0025 / ADR 0066 / ADR 0068). Cycle is
+// 1 s of sim time; vehicles carry 5 units per trip at 5 cells/s; the low-
+// energy band slows movers to 25% (−7500 bp) and an empty battery is a hard
+// stop (−10000 bp) just like weapon FireRate (−10000 bp).
 // hpBands are checked top-down: first band whose aboveBp exceeds the
 // entity's health applies, so entries go from lowest threshold up.
 import type { LogisticsConfigContent } from '../../features/logistics/content';
@@ -11,7 +11,11 @@ export const logisticsConfig: LogisticsConfigContent = {
   vehicle: { load: 5, speed: 5 },
   lowThresholdBp: 3000,
   lowSpeedBp: -7500,
-  emptySpeedBp: -9000,
+  // Empty battery is a hard stop (ADR 0068): at mult_bp -10000 the stage-3
+  // product (ADR 0067) is zero, so no add / rate_bp / mult_bp bonus can
+  // revive a blackout unit. Consequence: a unit that runs dry outside
+  // coverage cannot move back on its own until resupply coverage reaches it.
+  emptySpeedBp: -10000,
   hpBandsBp: [
     { aboveBp: 2000, factorBp: 2500 },
     { aboveBp: 5000, factorBp: 5000 },
