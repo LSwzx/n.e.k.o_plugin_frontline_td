@@ -47,7 +47,7 @@
   结算并清零周期瓶颈与储备标记，再按受 `StatDef.max` 约束的 `LogisticsLoad` 车辆载重执行生命线双遍
   分诊、重叠覆盖主干优先与储备兜底、回收级联及 `mult_bp` 能量修正（ADR 0066/0067）。
 - 电量耗尽为硬停止：`emptySpeedBp` 取 `-10000`，第三段乘区归零，`add`/`rate_bp`/`mult_bp`
-  任何速度加成都不能复活断电单位；代价是覆盖区外断电的单位无法自行返回补给（低电档仍可爬行）。
+  任何速度加成都不能复活断电单位；代价是覆盖区外断电的单位无法自行返回补给，需依赖覆盖触及后恢复（低电档仍可爬行，ADR 0068）。
 - `LogisticsNode` 的 `connect` 与 `service` 半径严格保持静态，不接入动态修正。
 - 每方向付费方为上游节点（外发近端、回收远端）；被拦截截断报告
   `UNMET_INTERCEPTED`；多候选按诊断偏序保留瓶颈与原因。
@@ -68,5 +68,6 @@
   [ADR 0062](../../../../docs/adr/0062-client-contribution-registry.md)、
   [ADR 0063](../../../../docs/adr/0063-field-visual-pipeline-hud-and-camera-evolution.md)、
   [ADR 0066](../../../../docs/adr/0066-supply-triage-cascading-coverage-and-power-blackout.md)、
-  [ADR 0067](../../../../docs/adr/0067-global-stat-curves-modifier-and-unlock-domains.md)。
+  [ADR 0067](../../../../docs/adr/0067-global-stat-curves-modifier-and-unlock-domains.md)、
+  [ADR 0068](../../../../docs/adr/0068-energy-blackout-hard-stop-and-stranded-squad-isolation.md)。
 - [architecture.md §6.11](../../../../docs/design/architecture.md#611-修正值管线)。

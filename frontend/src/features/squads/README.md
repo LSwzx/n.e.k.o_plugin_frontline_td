@@ -43,7 +43,8 @@
   转打最近可达敌对建筑（排除废墟），摧毁后重新评估。
 - 补给：成员平均能量低于阈值撤向己方覆盖格（优先对本移动类可通行且
   `resupplyCovered` 连通主网或有储备之格，ADR 0066），回到高位再复原
-  命令；全员无电池永不进 resupplying。idle 订单不触发走失召回。
+  命令；全员无电池永不进 resupplying；存在活跃成员时，排除有效覆盖区外
+  移速归零的停机滞留成员以防锁死（ADR 0068），全员停机则回退全量成员。idle 订单不触发走失召回。
 - 增援：新出生单位补进缺编最大的同阵营小队，平局取最小 id。
 - 敌方通道视图经 `VisibilityQuery` 过滤：质心可见或为集结/路线
   推进才出现（ADR 0039）。
@@ -61,6 +62,7 @@
   [ADR 0057](../../../../docs/adr/0057-geodesic-distance-cruise-pacing-and-immediate-squad-orders.md)、
   [ADR 0059](../../../../docs/adr/0059-damped-aperture-locomotion-mixed-cohesion-and-surround-arcs.md)、
   [ADR 0062](../../../../docs/adr/0062-client-contribution-registry.md)、
-  [ADR 0066](../../../../docs/adr/0066-supply-triage-cascading-coverage-and-power-blackout.md)。
+  [ADR 0066](../../../../docs/adr/0066-supply-triage-cascading-coverage-and-power-blackout.md)、
+  [ADR 0068](../../../../docs/adr/0068-energy-blackout-hard-stop-and-stranded-squad-isolation.md)。
 - [game_design.md §4.7](../../../../docs/design/game_design.md#47-我方小队)
   （小队玩法）。

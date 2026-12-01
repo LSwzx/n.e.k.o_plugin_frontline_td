@@ -783,7 +783,7 @@ describe('squads AI', () => {
 
   // Battery level is planted on the robot's lifeline energy slot. `empty`
   // reproduces a blackout, `lowBattery` keeps it mobile so the retreat path
-  // itself stays under test (blackout is now a hard stop, ADR 0067).
+  // itself stays under test (blackout is now a hard stop, ADR 0068).
   const empty = (c: unknown, init: Record<string, number>) =>
     c === CargoStore && (init['cap0'] ?? 0) > 0 ? { ...init, amt0: 0, since0: 1 } : init;
   const lowBattery = (c: unknown, init: Record<string, number>) =>
@@ -835,6 +835,60 @@ describe('squads AI', () => {
       restored.step();
     }
     expect(restored.hash()).toBe(w.sim.hash());
+  });
+
+  it('excludes a stranded blacked-out member so a multi-unit squad exits resupplying and arrives', () => {
+    const energyIdx = loadContent().cargos.byId('frontline_td:energy')?.index ?? 0;
+    const f1 = toFactionId(1);
+    const w = world({
+      entities: [
+        { parts: structureInit(BASE, 1, 8) },
+        { parts: robotInit(ROBOT, 6, 9, lowBattery), faction: 1 },
+        { parts: robotInit(ROBOT, 6, 10, lowBattery), faction: 1 },
+        { parts: robotInit(ROBOT, 6, 11, lowBattery), faction: 1 },
+        // Stranded outside main_base service radius (base center is 3,10; service=12).
+        { parts: robotInit(ROBOT, 24, 10, empty), faction: 1 },
+      ],
+      starts: [{ faction: f1, units: [], stock: new Map([[energyIdx, 500_000]]) }],
+    });
+    const strandedStart = w.pos(4);
+    w.issue('frontline_td:squads.create', {
+      units: [1, 2, 3, 4].map((idx) => Number(w.handles[idx])),
+    });
+    w.issue('frontline_td:squads.order', { squad: 1, kind: 'advance', x: 12, y: 10 });
+    run(w, 300);
+
+    const sq = squad(w);
+    expect(sq?.phase).not.toBe('resupplying');
+    expect(sq?.order.kind).toBe('guard');
+    expect(w.pos(1).x).toBeGreaterThan(10);
+    expect(w.pos(2).x).toBeGreaterThan(10);
+    expect(w.pos(3).x).toBeGreaterThan(10);
+    expect(w.pos(4).x).toBe(strandedStart.x);
+    expect(w.pos(4).y).toBe(strandedStart.y);
+  });
+
+  it('does not treat a zero-energy unit inside live coverage as stranded', () => {
+    const energyIdx = loadContent().cargos.byId('frontline_td:energy')?.index ?? 0;
+    const f1 = toFactionId(1);
+    const w = world({
+      entities: [
+        { parts: structureInit(BASE, 1, 8) },
+        { parts: robotInit(ROBOT, 7, 10), faction: 1 },
+        // Empty battery, but inside main_base live coverage so resupply can recharge it.
+        { parts: robotInit(ROBOT, 6, 10, empty), faction: 1 },
+      ],
+      starts: [{ faction: f1, units: [], stock: new Map([[energyIdx, 500_000]]) }],
+    });
+    w.issue('frontline_td:squads.create', {
+      units: [1, 2].map((idx) => Number(w.handles[idx])),
+    });
+    w.issue('frontline_td:squads.order', { squad: 1, kind: 'advance', x: 14, y: 10 });
+    run(w, 250);
+
+    expect(squad(w)?.order.kind).toBe('guard');
+    expect(w.pos(1).x).toBeGreaterThan(12);
+    expect(w.pos(2).x).toBeGreaterThan(12);
   });
 
   it('meanEnergyBp reads live CargoCapacity in Phase 2 orders without intra-tick capacity lag', () => {
