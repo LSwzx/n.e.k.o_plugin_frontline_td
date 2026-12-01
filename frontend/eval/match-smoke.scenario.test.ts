@@ -11,6 +11,8 @@ import { defaultSetup } from '../src/modes/assault/index';
 import { resolveSetup } from '../src/app/resolve-setup';
 import { SquadsChannel } from '../src/features/squads/protocol';
 import type { SquadsSnapshot } from '../src/features/squads/protocol';
+import { STATE_BLUEPRINT, StructuresChannel } from '../src/features/construction/protocol';
+import type { ConstructionStructures } from '../src/features/construction/protocol';
 import { DenseUnitsChannel } from '../src/features/units/protocol';
 import type { DenseUnits } from '../src/features/units/protocol';
 import { createBalancedBot } from './bots/balanced';
@@ -22,9 +24,10 @@ const TICKS = 6000; // 5 minutes
 const SAMPLE_EVERY = 20; // 1 s
 const RESUPPLY_LIMIT = 120 * TPS; // continuous resupplying budget
 
-// Golden hash (sites start at 10% SITE_START_HP_BP and heal with build progress):
+// Golden hash (ADR 0069: units_in_way auto-waiting on tick 22, dormant rebuild blueprints
+// on combat loss, bot ActivateCommand re-activation, and Blueprint.waitingReason schema):
 // rule/content changes may legitimately change it — update with reason.
-const GOLDEN_HASH = 'bd0c0283cbae1c67';
+const GOLDEN_HASH = '174d64f51b04345b';
 
 describe('match smoke (proto_01, balanced bot vs director)', () => {
   it('plays 5 minutes: hash golden, waves launch, sane unit state', () => {
@@ -84,5 +87,15 @@ describe('match smoke (proto_01, balanced bot vs director)', () => {
     expect(sim.hash()).toBe(GOLDEN_HASH);
     expect(sim.probes()['frontline_td:assault.waves.f2'] ?? 0).toBeGreaterThanOrEqual(1);
     expect(maxResupply).toBeLessThanOrEqual(RESUPPLY_LIMIT);
+    const finalStructs = sim.snapshot(PLAYER).channels[StructuresChannel.id] as
+      ConstructionStructures | undefined;
+    expect(finalStructs).toBeDefined();
+    if (finalStructs !== undefined) {
+      const dormantCount = [...finalStructs.handles].filter(
+        (_, i) =>
+          finalStructs.faction[i] === Number(PLAYER) && finalStructs.state[i] === STATE_BLUEPRINT,
+      ).length;
+      expect(dormantCount).toBe(0);
+    }
   }, 60_000);
 });

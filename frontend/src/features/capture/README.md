@@ -13,7 +13,8 @@ construction 在下一 tick 把废墟改建为工地。不改写任何 `Faction`
 - `protocol.ts`：`CaptureSpeed`（`linear` 响应曲线，ADR 0067）；
   `CapturePointsChannel`（`frontline_td:capture.points`，handle、圆心、半径、
   owner、progressBp、leader、contested）；`CaptureCompleted` 事件（可见性 `all`）。
-- `content.ts`：结构的 `capture` 档案 schema（半径、占领 tick 数、重建工期）。
+- `content.ts`：结构的 `capture` 档案 schema（半径、占领 tick 数、重建工期、
+  可选 `rebuildStartHpBp` 默认 5000、`rebuildCostBp` 默认 0）。
   导出全表见 [exports.md](../../../../docs/generated/exports.md) 与
   [contracts.md](../../../../docs/generated/contracts.md)。
 - `render/`：`captureSceneLayers`（CaptureLayer：占领点半径环，
@@ -37,7 +38,7 @@ construction 在下一 tick 把废墟改建为工地。不改写任何 `Faction`
   相等时停滞并置 `contested`。
 - 进度达到总需求时置 `done` 并发出 `CaptureCompleted { ruin, faction, kind, x, y }`；
   construction 在下一 tick 的 `construction` 阶段把废墟 despawn 并以
-  `rebuildTicks` 为工期生成新工地（无造价、纯时间进度）。
+  `rebuildTicks`、`rebuildStartHpBp` 与 `rebuildCostBp` 生成新工地（ADR 0069）。
 - 进度系统运行于 `capture_fog`（最后一个阶段）。
 
 ## 对应设计
@@ -51,3 +52,5 @@ construction 在下一 tick 把废墟改建为工地。不改写任何 `Faction`
   （场景层、检视器与小地图贡献）。
 - [ADR 0067](../../../../docs/adr/0067-global-stat-curves-modifier-and-unlock-domains.md)
   （全局数值管线与按结构标签缩放的 `CaptureSpeed`）。
+- [ADR 0069](../../../../docs/adr/0069-construction-lifecycle-pause-plan-rebuild-and-capture.md)
+  （开局中立废墟、可配置重建起始血量与成本比例）。

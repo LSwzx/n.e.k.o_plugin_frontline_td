@@ -46,6 +46,8 @@ export interface VisionOptions {
 
 export interface VisionApi {
   visible: VisibilityQuery;
+  explored: VisibilityQuery;
+  rememberedOccupied: VisibilityQuery;
   visibleRect(
     ctx: SystemContext,
     observer: FactionId,
@@ -144,6 +146,39 @@ export function createVisionModule(
       }
       return ctx.layer(VisionLayer, observer)[cellIndex(x, y)] === 2;
     },
+    explored(ctx, observer, x, y) {
+      if (omniscient.has(Number(observer))) {
+        return true;
+      }
+      if (!inBounds(x, y)) {
+        return false;
+      }
+      return (ctx.layer(VisionLayer, observer)[cellIndex(x, y)] ?? 0) >= 1;
+    },
+    rememberedOccupied(_ctx, observer, x, y) {
+      if (!inBounds(x, y)) {
+        return false;
+      }
+      const mem = memory.get(Number(observer));
+      if (mem === undefined) {
+        return false;
+      }
+      for (const row of mem.values()) {
+        const kind = db.structures.byIndex(row.kind);
+        if (kind === undefined) {
+          continue;
+        }
+        if (
+          x >= row.x &&
+          x < row.x + kind.footprint.w &&
+          y >= row.y &&
+          y < row.y + kind.footprint.h
+        ) {
+          return true;
+        }
+      }
+      return false;
+    },
     visibleRect(ctx, observer, x, y, w, h) {
       return footprintVisible(ctx, observer, x, y, w, h);
     },
@@ -199,58 +234,68 @@ export function createVisionModule(
           },
         });
 
+        const stampSightDiscs = (ctx: SystemContext): void => {
+          const pos = ctx.read(Position);
+          const fac = ctx.read(Faction);
+          const vis = ctx.read(Vision);
+          const factions = ctx.factions();
+          const sources: { f: number; cx: number; cy: number; r: number }[] = [];
+          for (const id of ctx.query([Vision, Faction, InWorld])) {
+            if (ctx.has(UnderConstruction, id as EntityId)) {
+              continue;
+            }
+            const baseRadius = vis.radius[id] ?? 0;
+            if (baseRadius <= 0) {
+              continue;
+            }
+            const r = Math.min(
+              ctx.stat(VisionRange, id as EntityId, baseRadius),
+              grid.width + grid.height,
+            );
+            sources.push({
+              f: fac.id[id] ?? 0,
+              cx: ctx.has(Position, id as EntityId) ? (pos.x[id] ?? 0) : (vis.x[id] ?? 0),
+              cy: ctx.has(Position, id as EntityId) ? (pos.y[id] ?? 0) : (vis.y[id] ?? 0),
+              r,
+            });
+          }
+          for (const f of factions) {
+            const data = ctx.writeLayer(visionW, f);
+            if (omniscient.has(Number(f))) {
+              data.fill(2);
+              continue;
+            }
+            for (let i = 0; i < data.length; i++) {
+              if (data[i] === 2) {
+                data[i] = 1;
+              }
+            }
+            for (const src of sources) {
+              if (src.f !== Number(f)) {
+                continue;
+              }
+              const cx = Math.floor(src.cx);
+              const cy = Math.floor(src.cy);
+              for (const { dx, dy } of disc(src.r)) {
+                const x = cx + dx;
+                const y = cy + dy;
+                if (inBounds(x, y)) {
+                  data[y * grid.width + x] = 2;
+                }
+              }
+            }
+          }
+        };
+
         builder.system({
           id: 'frontline_td:vision.recompute',
           phase: 'capture_fog',
           everyTicks: RECOMPUTE_TICKS,
           run(ctx) {
-            const pos = ctx.read(Position);
             const fac = ctx.read(Faction);
-            const vis = ctx.read(Vision);
             const st = ctx.read(Structure);
             const factions = ctx.factions();
-            const sources: { f: number; cx: number; cy: number; r: number }[] = [];
-            for (const id of ctx.query([Vision, Faction, InWorld])) {
-              if (ctx.has(UnderConstruction, id as EntityId)) {
-                continue;
-              }
-              const baseRadius = vis.radius[id] ?? 0;
-              if (baseRadius <= 0) {
-                continue;
-              }
-              const r = Math.min(
-                ctx.stat(VisionRange, id as EntityId, baseRadius),
-                grid.width + grid.height,
-              );
-              sources.push({
-                f: fac.id[id] ?? 0,
-                cx: ctx.has(Position, id as EntityId) ? (pos.x[id] ?? 0) : (vis.x[id] ?? 0),
-                cy: ctx.has(Position, id as EntityId) ? (pos.y[id] ?? 0) : (vis.y[id] ?? 0),
-                r,
-              });
-            }
-            for (const f of factions) {
-              const data = ctx.writeLayer(visionW, f);
-              for (let i = 0; i < data.length; i++) {
-                if (data[i] === 2) {
-                  data[i] = 1;
-                }
-              }
-              for (const src of sources) {
-                if (src.f !== Number(f)) {
-                  continue;
-                }
-                const cx = Math.floor(src.cx);
-                const cy = Math.floor(src.cy);
-                for (const { dx, dy } of disc(src.r)) {
-                  const x = cx + dx;
-                  const y = cy + dy;
-                  if (inBounds(x, y)) {
-                    data[y * grid.width + x] = 2;
-                  }
-                }
-              }
-            }
+            stampSightDiscs(ctx);
 
             // Memory: (re)record non-own structures with any visible
             // footprint cell; drop entries whose footprint is visible

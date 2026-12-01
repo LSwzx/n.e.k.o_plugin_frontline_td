@@ -6,13 +6,22 @@ import type { EntityHandle } from '../../../core/index';
 import { MILLI } from '../../../core/index';
 import type { SimBuilder } from '../../../kernel/index';
 import { Faction, InWorld } from '../../../kernel/index';
-import { ActivateCommand, CancelCommand, PlaceCommand } from '../protocol';
+import {
+  ActivateCommand,
+  CancelCommand,
+  DeactivateCommand,
+  PlaceCommand,
+  WAITING_NONE,
+  WAITING_UNITS_IN_WAY,
+  waitingReasonCode,
+} from '../protocol';
 import { checkFootprint, checkRange } from '../rules/index';
 import {
   Blueprint,
   Construction,
   MODE_BUILD,
   MODE_DEMOLISH,
+  ORIGIN_MANUAL,
   RoadSegment,
   Structure,
 } from './components';
@@ -20,7 +29,14 @@ import type { ConstructionEnv } from './env';
 import { placementRule, placementView } from './env';
 import { cancelSite } from './lifecycle';
 import { cancelRoadSegment } from './roads';
-import { moversInside, removeBlueprint, spawnBlueprint, spawnStructure } from './spawn';
+import {
+  buildBlocker,
+  moversInside,
+  removeBlueprint,
+  spawnBlueprint,
+  spawnStructure,
+  visibleOrKnownOccupied,
+} from './spawn';
 
 export function registerConstructionCommands(
   builder: SimBuilder,
@@ -38,9 +54,18 @@ export function registerConstructionCommands(
       return;
     }
     const rule = placementRule(kind);
-    const view = placementView(env, ctx, issuer);
+    const view = placementView(env, ctx, issuer, -1, payload.blueprint);
     const fc = checkFootprint(rule, payload.x, payload.y, view);
     if (fc !== 'ok') {
+      if (
+        !payload.blueprint &&
+        fc === 'occupied' &&
+        env.visible !== undefined &&
+        !visibleOrKnownOccupied(env, ctx, issuer, kind, payload.x, payload.y, env.visible)
+      ) {
+        ctx.reject('no_vision');
+        return;
+      }
       ctx.reject(fc);
       return;
     }
@@ -51,12 +76,28 @@ export function registerConstructionCommands(
         return;
       }
       if (moversInside(ctx, kind, payload.x, payload.y)) {
-        ctx.reject('units_in_way');
+        // Transient unit blockage converts smoothly into an activated waiting
+        // blueprint so the site auto-spawns as soon as the cells clear.
+        spawnBlueprint(env, ctx, issuer, kind, payload.x, payload.y, {
+          activated: 1,
+          orderTick: ctx.tick,
+          origin: ORIGIN_MANUAL,
+          waitingReason: WAITING_UNITS_IN_WAY,
+        });
         return;
       }
       spawnStructure(env, ctx, issuer, kind, payload.x, payload.y, 'site');
     } else {
-      spawnBlueprint(env, ctx, issuer, kind, payload.x, payload.y);
+      const activate = payload.activate === true;
+      const waitingReason = activate
+        ? waitingReasonCode(buildBlocker(env, ctx, issuer, kind, payload.x, payload.y))
+        : WAITING_NONE;
+      spawnBlueprint(env, ctx, issuer, kind, payload.x, payload.y, {
+        activated: activate ? 1 : 0,
+        orderTick: activate ? ctx.tick : 0,
+        origin: ORIGIN_MANUAL,
+        waitingReason,
+      });
     }
   });
 
@@ -88,8 +129,43 @@ export function registerConstructionCommands(
     }
     const w = ctx.write(env.blueprintW);
     for (const id of targets) {
+      const kind = db.structures.byIndex(bp.kind[id] ?? 0);
       w.activated[id] = 1;
       w.orderTick[id] = ctx.tick;
+      w.waitingReason[id] =
+        kind !== undefined
+          ? waitingReasonCode(
+              buildBlocker(env, ctx, issuer, kind, bp.x[id] ?? 0, bp.y[id] ?? 0, id),
+            )
+          : WAITING_NONE;
+    }
+  });
+
+  builder.command(DeactivateCommand, (ctx, payload, issuer) => {
+    const bp = ctx.read(Blueprint);
+    const fac = ctx.read(Faction);
+    const targets: number[] = [];
+    for (const h of new Set(payload.blueprints)) {
+      const id = ctx.resolve(h as EntityHandle);
+      if (
+        id === null ||
+        !ctx.has(Blueprint, id) ||
+        (fac.id[id] ?? 0) !== issuer ||
+        (bp.activated[id] ?? 0) !== 1
+      ) {
+        continue;
+      }
+      targets.push(id);
+    }
+    if (targets.length === 0) {
+      ctx.reject('no_targets');
+      return;
+    }
+    const w = ctx.write(env.blueprintW);
+    for (const id of targets) {
+      w.activated[id] = 0;
+      w.orderTick[id] = 0;
+      w.waitingReason[id] = WAITING_NONE;
     }
   });
 
@@ -162,6 +238,7 @@ export function registerConstructionCommands(
         progress: 0,
         total: demolishTicks * MILLI,
         mode: MODE_DEMOLISH,
+        startHpBp: 10000,
       });
     }
   });

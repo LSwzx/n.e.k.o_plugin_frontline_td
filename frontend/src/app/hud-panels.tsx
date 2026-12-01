@@ -12,7 +12,7 @@ import {
 } from '../features/construction/ui/index';
 import { logisticsHudPanels } from '../features/logistics/ui/index';
 import { squadsHudPanels, submitMoveOrder } from '../features/squads/ui/index';
-import { groupHudPanels, type HudPanelProps } from '../ui/hud-panels';
+import { groupHudPanels } from '../ui/hud-panels';
 import { createInspectorPanel } from '../ui/inspector/index';
 import { createMinimapPanel } from '../ui/minimap/index';
 import { SHELL_HUD_PANELS } from '../ui/shell-panels';
@@ -37,12 +37,12 @@ const getStructureThumbnails: ThumbnailRenderer = (db) => {
 
 // Dev debug panel: registered like every other panel; it reads the
 // store flag itself and renders nothing while closed.
-function DebugHudPanel({ ctx }: HudPanelProps) {
+function DebugHudPanel() {
   const open = useUiStore((s) => s.debugPanelOpen);
   if (!open) {
     return null;
   }
-  return <DebugPanel client={ctx.client} sceneLayerIds={SCENE_LAYER_IDS} />;
+  return <DebugPanel sceneLayerIds={SCENE_LAYER_IDS} />;
 }
 
 export const HUD_PANELS = groupHudPanels([

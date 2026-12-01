@@ -70,7 +70,7 @@ function spawnRoadSegment(
     [SubjectTags, { id: ctx.internTags(ROAD_SEGMENT_TAGS) }],
     [Position, { x: (mid % w) + 0.5, y: ((mid / w) | 0) + 0.5 }],
     [UnderConstruction],
-    [Construction, { progress: 0, total, mode: MODE_BUILD }],
+    [Construction, { progress: 0, total, mode: MODE_BUILD, startHpBp: 10000 }],
     [RoadSegment, { project: pid }],
     ...env.segmentParts.flatMap((f) => f(desc, ctx.tick)),
   ]);

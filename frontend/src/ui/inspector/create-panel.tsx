@@ -117,6 +117,9 @@ export function createInspectorPanel(
       onActivate: () => {
         router.dispatch({ kind: 'selection.activate' });
       },
+      onDeactivate: () => {
+        router.dispatch({ kind: 'selection.deactivate' });
+      },
       onDemolish: () => {
         router.dispatch({ kind: 'demolish.press' });
       },

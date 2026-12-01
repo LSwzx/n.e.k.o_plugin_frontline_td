@@ -305,9 +305,12 @@ describe('death cleanup', () => {
     target = channel.handles[0] ?? 0;
     expect(target).toBeGreaterThan(0);
     run(w, 6);
-    // Death ran through cleanup: despawned, footprint unblocked.
+    // Death ran through cleanup: operational turret despawned, footprint
+    // unblocked for pathing, and a dormant rebuild blueprint marks the spot.
     const after = w.sim.snapshot(F1).channels[StructuresChannel.id] as ConstructionStructures;
-    expect(after.handles.length).toBe(0);
+    expect(after.handles.length).toBe(1);
+    expect(after.state[0]).toBe(0); // STATE_BLUEPRINT
+    expect(after.flags?.[0]).toBe(1); // STRUCT_FLAG_REBUILD
     expect(w.terrain.blocked(10, 10)).toBe(false);
     expect(w.terrain.passable(10, 10, 0)).toBe(true);
   });

@@ -35,6 +35,9 @@ export function intentForKey(event: KeyEventLike, mode: PrimaryMode): Intent | n
   }
   const hasCtrlOrMeta = event.ctrlKey === true || event.metaKey === true;
   const hasAlt = event.altKey === true;
+  if (hasCtrlOrMeta && !hasAlt && event.shiftKey !== true && event.code === 'KeyZ') {
+    return { kind: 'pause.undo' };
+  }
   if (
     !hasCtrlOrMeta &&
     !hasAlt &&

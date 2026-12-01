@@ -8,7 +8,11 @@ import { MILLI, toFactionId } from '../../../core/index';
 import type { SimModule } from '../../../kernel/index';
 import { captureRuinParts, createCaptureModule } from '../../capture/sim/index';
 import { DamageIntent } from '../../combat/protocol';
-import { createCombatModule, structureParts as combatStructureParts } from '../../combat/sim/index';
+import {
+  createCombatModule,
+  healthFraction,
+  structureParts as combatStructureParts,
+} from '../../combat/sim/index';
 import {
   ActivateCommand,
   CancelCommand,
@@ -251,7 +255,8 @@ describe('ruins (M5 batch A)', () => {
     expect(siteInsp?.total).toBe(REBUILD);
     expect(siteInsp?.slots?.[0]?.required ?? 0).toBe(0);
 
-    // Completes without needing material deliveries, keeps paidCostBp = 0, and yields 0 salvage on demolish.
+    // Completes without needing material deliveries, keeps paidCostBp = 0, yields 0 salvage on demolish,
+    // and collapses back into a neutral blocking STATE_RUIN so capture points never vanish.
     run(w, REBUILD + 20);
     rows = w.structures(F1);
     i = outpostRow(rows);
@@ -261,6 +266,56 @@ describe('ruins (M5 batch A)', () => {
     w.issue(CancelCommand.type, { targets: [rows.handles[i] ?? 0] }, F1);
     run(w, 5);
     expect(w.salvage(F1).handles.length).toBe(0);
+    const afterDemolish = w.structures(F1);
+    const ruinIdx = outpostRow(afterDemolish);
+    expect(ruinIdx).toBeGreaterThanOrEqual(0);
+    expect(afterDemolish.state[ruinIdx]).toBe(STATE_RUIN);
+    expect(afterDemolish.faction[ruinIdx]).toBe(0);
+    expect(w.terrain.blocked(5, 5)).toBe(true);
+  });
+
+  it('cancelling an in-progress build+capture site also collapses back into a neutral STATE_RUIN', () => {
+    const buildableOutpost = {
+      ...OUTPOST,
+      build: {
+        cost: [{ cargo: MATERIAL, milli: 20_000 }],
+        timeTicks: 100,
+        demolishTicks: 1,
+        salvageBp: 5000,
+        category: 'logistics' as const,
+      },
+    };
+    const customDb: ContentDb = {
+      ...DB,
+      structures: {
+        ...DB.structures,
+        list: DB.structures.list.map((s) => (s.id === OUTPOST.id ? buildableOutpost : s)),
+        byId: (id) => (id === OUTPOST.id ? buildableOutpost : DB.structures.byId(id)),
+        byIndex: (idx) => (idx === OUTPOST.index ? buildableOutpost : DB.structures.byIndex(idx)),
+      },
+    };
+    const w = makeWorld({
+      db: customDb,
+      rows: ROWS,
+      factions: [1, 2],
+      relations: [{ a: 1, b: 2, relation: 'hostile' }],
+      structureParts: [combatStructureParts],
+      ruinParts: [captureRuinParts],
+      extraModules: [createCombatModule(), createCaptureModule(customDb), killer(OUTPOST.index)],
+      starts: [outpostStart(2, 5, 5)],
+      entities: [{ parts: moverInit(6.5, 6.5), faction: 1 }],
+    });
+    run(w, 650);
+    let rows = w.structures(F1);
+    let i = outpostRow(rows);
+    expect(rows.state[i]).toBe(STATE_SITE);
+    w.issue(CancelCommand.type, { targets: [rows.handles[i] ?? 0] }, F1);
+    run(w, 2);
+    rows = w.structures(F1);
+    i = outpostRow(rows);
+    expect(rows.state[i]).toBe(STATE_RUIN);
+    expect(rows.faction[i]).toBe(0);
+    expect(w.terrain.blocked(5, 5)).toBe(true);
   });
 });
 
@@ -360,5 +415,99 @@ describe('exclusion zones (M5 batch A)', () => {
       }
     }
     expect(siteState).toBe(STATE_SITE);
+  });
+});
+
+describe('neutral ruins and configurable capture rebuild HP/cost (ADR 0069)', () => {
+  it('spawns blocking neutral ruins on start, spawns captured rebuild site at 50% HP, and honors rebuildCostBp', () => {
+    const paidDepot = {
+      ...DEPOT,
+      capture: {
+        radius: 3,
+        radiusSq: 9,
+        ticks: 20,
+        rebuildTicks: 20,
+        rebuildStartHpBp: 5000,
+        rebuildCostBp: 5000,
+      },
+    };
+    const customDb: ContentDb = {
+      ...DB,
+      structures: {
+        ...DB.structures,
+        list: DB.structures.list.map((s) => (s.index === DEPOT.index ? paidDepot : s)),
+        byIndex: (idx) => (idx === DEPOT.index ? paidDepot : DB.structures.byIndex(idx)),
+        byId: (id) => (id === DEPOT.id ? paidDepot : DB.structures.byId(id)),
+      },
+    };
+
+    const w = makeWorld({
+      rows: ROWS,
+      db: customDb,
+      factions: [1, 2],
+      relations: [{ a: 1, b: 2, relation: 'hostile' }],
+      starts: [{ faction: F1, units: [] }],
+      neutralRuins: [
+        { kind: OUTPOST.index, x: 10, y: 10 },
+        { kind: DEPOT.index, x: 24, y: 24 },
+      ],
+      entities: [
+        { faction: F1, parts: moverInit(10, 10) },
+        { faction: F1, parts: moverInit(24, 24) },
+      ],
+      structureParts: [combatStructureParts],
+      ruinParts: [captureRuinParts],
+      healthBp: healthFraction,
+      extraModules: [createCombatModule(), createCaptureModule(customDb)],
+    });
+
+    // Tick 0: neutral ruins already exist, carry STATE_RUIN with faction 0, and block terrain.
+    const initial = w.structures(F1);
+    const outpostRuin = [...initial.handles].findIndex((_, i) => initial.kind[i] === OUTPOST.index);
+    expect(outpostRuin).toBeGreaterThanOrEqual(0);
+    expect(initial.state[outpostRuin]).toBe(STATE_RUIN);
+    expect(initial.faction[outpostRuin]).toBe(0);
+    expect(w.terrain.blocked(10, 10)).toBe(true);
+    expect(w.terrain.blocked(24, 24)).toBe(true);
+
+    // Depot ruin (ticks=20, rebuildCostBp=5000) finishes capture cleanly with 50% HP and 50% build cost (15 material).
+    run(w, 25);
+    const afterDepotCap = w.structures(F1);
+    const depotSiteIdx = [...afterDepotCap.handles].findIndex(
+      (_, i) => afterDepotCap.kind[i] === DEPOT.index,
+    );
+    expect(afterDepotCap.state[depotSiteIdx]).toBe(STATE_SITE);
+    expect(afterDepotCap.hpBp[depotSiteIdx]).toBe(5000);
+    expect(afterDepotCap.paidCostBp[depotSiteIdx]).toBe(5000);
+    const inspDepot = w.inspect(afterDepotCap.handles[depotSiteIdx] ?? 0, F1);
+    expect(inspDepot?.slots?.[0]?.required).toBe(15000);
+
+    // Run to outpost capture completion (tick 601 -> capture_rebuild spawns site at 50% HP = 5000 bp).
+    run(w, 576);
+    const justCaptured = w.structures(F1);
+    const justIdx = [...justCaptured.handles].findIndex(
+      (_, i) => justCaptured.kind[i] === OUTPOST.index,
+    );
+    expect(justCaptured.state[justIdx]).toBe(STATE_SITE);
+    expect(justCaptured.hpBp[justIdx]).toBe(5000);
+    expect(justCaptured.paidCostBp[justIdx]).toBe(0);
+
+    // Mid-rebuild progress adds proportionally above 50%.
+    run(w, 23);
+    const midOutpost = w.structures(F1);
+    const midIdx = [...midOutpost.handles].findIndex(
+      (_, i) => midOutpost.kind[i] === OUTPOST.index,
+    );
+    expect(midOutpost.hpBp[midIdx]).toBeGreaterThan(5000);
+    expect(midOutpost.hpBp[midIdx]).toBeLessThan(10000);
+
+    // Completes rebuild and reaches 100% HP.
+    run(w, REBUILD + 10);
+    const finalOutpost = w.structures(F1);
+    const opIdx = [...finalOutpost.handles].findIndex(
+      (_, i) => finalOutpost.kind[i] === OUTPOST.index,
+    );
+    expect(finalOutpost.state[opIdx]).toBe(STATE_OPERATIONAL);
+    expect(finalOutpost.hpBp[opIdx]).toBe(10000);
   });
 });

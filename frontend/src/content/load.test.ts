@@ -346,7 +346,20 @@ describe('proto_01 outpost points (M5 batch A)', () => {
       radiusSq: 16,
       ticks: 600,
       rebuildTicks: 400,
+      rebuildStartHpBp: 5000,
+      rebuildCostBp: 0,
     });
     expect(hive.exclusion).toBe(16);
+  });
+
+  it('rejects capture.rebuildCostBp > 0 when build profile is absent', () => {
+    const badStructures = BASE_PACK_CONTENT.structures.map((s) =>
+      s.id === contentId('frontline_td:outpost') && 'capture' in s
+        ? { ...s, capture: { ...s.capture, rebuildCostBp: 5000 } }
+        : s,
+    );
+    expect(() => loadContent(sourceWith({ structures: badStructures }))).toThrow(
+      /rebuildCostBp > 0 without a build profile/,
+    );
   });
 });

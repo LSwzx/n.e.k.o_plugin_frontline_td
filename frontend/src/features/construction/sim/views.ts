@@ -21,6 +21,10 @@ import {
   STATE_SITE,
   STATE_RUIN,
   STATE_WAITING,
+  STRUCT_FLAG_REBUILD,
+  WAITING_NONE,
+  waitingReasonCode,
+  waitingReasonName,
 } from '../protocol';
 import type {
   ConstructionInspection,
@@ -28,9 +32,17 @@ import type {
   ConstructionSiteSlot,
   ConstructionStructures,
 } from '../protocol';
-import { Blueprint, Construction, MODE_DEMOLISH, Ruin, Salvage, Structure } from './components';
+import {
+  Blueprint,
+  Construction,
+  MODE_DEMOLISH,
+  ORIGIN_REBUILD,
+  Ruin,
+  Salvage,
+  Structure,
+} from './components';
 import type { ConstructionEnv } from './env';
-import { buildBlocker } from './spawn';
+import { buildBlocker, sanitizeWaitingReason, visibleRect } from './spawn';
 
 // Structures-channel state for a Structure entity (blueprints have
 // their own rows).
@@ -48,24 +60,28 @@ export function structureStateOf(ctx: SystemContext, id: number): number {
   return STATE_OPERATIONAL;
 }
 
-// Any-cell check over an integer footprint rect.
-function visibleRect(
-  visible: VisibilityQuery,
+// Compute the waiting blocker for an activated blueprint (used on-demand by
+// inspector) while masking fogged dynamic blockers so out-of-sight cells never leak.
+function computeSanitizedWaiting(
+  env: ConstructionEnv,
+  db: ContentDb,
   ctx: SystemContext,
   observer: FactionId,
+  id: number,
+  kindIndex: number,
   x: number,
   y: number,
-  w: number,
-  h: number,
-): boolean {
-  for (let cy = y; cy < y + h; cy++) {
-    for (let cx = x; cx < x + w; cx++) {
-      if (visible(ctx, observer, cx, cy)) {
-        return true;
-      }
-    }
+  visible?: VisibilityQuery,
+): string | null {
+  const kind = db.structures.byIndex(kindIndex);
+  if (kind === undefined) {
+    return null;
   }
-  return false;
+  if (!ctx.isUnlocked(observer, kind.requiresUnlock)) {
+    return 'locked';
+  }
+  const blocker = buildBlocker(env, ctx, observer, kind, x, y, id);
+  return sanitizeWaitingReason(env, ctx, observer, kind, x, y, blocker, visible);
 }
 
 export function registerConstructionViews(
@@ -131,7 +147,11 @@ export function registerConstructionViews(
       progressBp: new Uint16Array(n),
       hpBp: new Uint16Array(n),
       paidCostBp: new Uint32Array(n),
+      waitingReason: new Uint8Array(n),
+      flags: new Uint8Array(n),
     };
+    const waitingBuf = out.waitingReason as Uint8Array;
+    const flagsBuf = out.flags as Uint8Array;
     rows.forEach((r, i) => {
       out.handles[i] = Number(ctx.handleOf(r.id as EntityId) ?? 0);
       out.kind[i] = r.kind;
@@ -160,6 +180,29 @@ export function registerConstructionViews(
           : r.state === STATE_RUIN
             ? 0
             : (st.paidCostBp[r.id] ?? 10000);
+      const rowKind = db.structures.byIndex(r.kind);
+      waitingBuf[i] =
+        r.state === STATE_WAITING
+          ? rowKind === undefined
+            ? (bp.waitingReason[r.id] ?? WAITING_NONE)
+            : waitingReasonCode(
+                sanitizeWaitingReason(
+                  env,
+                  ctx,
+                  observer,
+                  rowKind,
+                  r.x,
+                  r.y,
+                  waitingReasonName(bp.waitingReason[r.id] ?? WAITING_NONE),
+                  visible,
+                ),
+              )
+          : WAITING_NONE;
+      flagsBuf[i] =
+        (r.state === STATE_BLUEPRINT || r.state === STATE_WAITING) &&
+        (bp.origin[r.id] ?? 0) === ORIGIN_REBUILD
+          ? STRUCT_FLAG_REBUILD
+          : 0;
     });
     return out;
   });
@@ -193,14 +236,22 @@ export function registerConstructionViews(
       if ((fac.id[id] ?? -1) !== observer) {
         return null; // blueprints are faction-private
       }
-      const kind = db.structures.byIndex(bp.kind[id] ?? 0);
+      const kindIdx = bp.kind[id] ?? 0;
+      const kind = db.structures.byIndex(kindIdx);
       const activated = (bp.activated[id] ?? 0) === 1;
-      const waiting =
-        activated && kind !== undefined
-          ? !ctx.isUnlocked(observer, kind.requiresUnlock)
-            ? 'locked'
-            : buildBlocker(env, ctx, observer, kind, bp.x[id] ?? 0, bp.y[id] ?? 0, id)
-          : null;
+      const waiting = activated
+        ? computeSanitizedWaiting(
+            env,
+            db,
+            ctx,
+            observer,
+            id,
+            kindIdx,
+            bp.x[id] ?? 0,
+            bp.y[id] ?? 0,
+            visible,
+          )
+        : null;
       return {
         state: activated ? STATE_NAMES[STATE_WAITING] : STATE_NAMES[STATE_BLUEPRINT],
         kind: kind?.id ?? 'unknown',

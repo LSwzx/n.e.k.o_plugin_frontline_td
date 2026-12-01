@@ -35,7 +35,7 @@ export const SalvageRate = defineStat('frontline_td:construction.salvage_rate', 
 export const ROAD_SEGMENT_TAGS = ['frontline_td:kind.road_segment'] as const;
 
 // construction.place: kind is a structure content id; blueprint spawns a
-// reservation instead of a site.
+// reservation instead of a site (activate=true enters STATE_WAITING).
 export const PlaceCommand = defineCommand(
   'frontline_td:construction.place',
   s.object({
@@ -43,12 +43,21 @@ export const PlaceCommand = defineCommand(
     x: s.int({ min: 0 }),
     y: s.int({ min: 0 }),
     blueprint: s.bool(),
+    activate: s.optional(s.bool()),
   }),
 );
 
 // construction.activate: activate blueprint handles for auto-start.
 export const ActivateCommand = defineCommand(
   'frontline_td:construction.activate',
+  s.object({
+    blueprints: s.array(s.int({ min: 0 }), { maxLength: 256 }),
+  }),
+);
+
+// construction.deactivate: return activated waiting blueprints to dormant reservation.
+export const DeactivateCommand = defineCommand(
+  'frontline_td:construction.deactivate',
   s.object({
     blueprints: s.array(s.int({ min: 0 }), { maxLength: 256 }),
   }),
@@ -154,6 +163,41 @@ export const STATE_NAMES = [
   'ruin',
 ] as const;
 
+// Waiting-reason codes packed into StructuresChannel.waitingReason.
+export const WAITING_NONE = 0;
+export const WAITING_NO_VISION = 1;
+export const WAITING_UNITS_IN_WAY = 5;
+export const WAITING_LOCKED = 7;
+
+const WAITING_REASON_NAMES = [
+  '',
+  'no_vision',
+  'not_covered',
+  'not_connected',
+  'hostile_zone',
+  'units_in_way',
+  'occupied',
+  'locked',
+  'terrain',
+  'reserved',
+  'unexplored',
+] as const;
+
+export const STRUCT_FLAG_REBUILD = 1;
+
+export function waitingReasonCode(reason: string | null | undefined): number {
+  if (reason === null || reason === undefined || reason === '') {
+    return WAITING_NONE;
+  }
+  const idx = (WAITING_REASON_NAMES as readonly string[]).indexOf(reason);
+  return idx > 0 ? idx : WAITING_NONE;
+}
+
+export function waitingReasonName(code: number): string | null {
+  const name = WAITING_REASON_NAMES[code];
+  return name !== undefined && name !== '' ? name : null;
+}
+
 // Per-observer structures snapshot table covering blueprints, sites, operational structures, and ruins.
 export interface ConstructionStructures {
   handles: Float64Array;
@@ -169,6 +213,10 @@ export interface ConstructionStructures {
   hpBp: Uint16Array;
   // BuildCost bp paid at spawn (0 for ruins and free rebuilds).
   paidCostBp: Uint32Array;
+  // Waiting blocker code for STATE_WAITING rows (WAITING_NONE otherwise).
+  waitingReason?: Uint8Array;
+  // Per-row bitflags (STRUCT_FLAG_REBUILD for combat-destruction rebuild blueprints).
+  flags?: Uint8Array;
 }
 
 // Snapshot channel carrying visible structures and own blueprints per observer.

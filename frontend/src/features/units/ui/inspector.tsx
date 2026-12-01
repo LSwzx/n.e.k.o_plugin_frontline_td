@@ -13,7 +13,7 @@ import {
 import type { CombatInspection } from '../../combat/protocol';
 import { COMBAT_INSPECTOR_ID, MaxHealth } from '../../combat/protocol';
 import { CombatSection } from '../../combat/ui/index';
-import { StructuresChannel } from '../../construction/protocol';
+import { STATE_BLUEPRINT, STATE_WAITING, StructuresChannel } from '../../construction/protocol';
 import type { LogisticsInspection } from '../../logistics/protocol';
 import { LOGISTICS_INSPECTOR_ID } from '../../logistics/protocol';
 import { LogisticsSection } from '../../logistics/ui/index';
@@ -40,6 +40,8 @@ interface MultiOwnBreakdownItem {
 export interface MultiOwnView {
   kind: 'multi_own';
   count: number;
+  hasDormantBlueprint: boolean;
+  hasWaitingBlueprint: boolean;
   breakdown: MultiOwnBreakdownItem[];
 }
 
@@ -88,11 +90,19 @@ const multiOwn = defineInspectorSubject({
         }
       }
     }
+    let hasDormantBlueprint = false;
+    let hasWaitingBlueprint = false;
     if (structures !== undefined) {
       for (let i = 0; i < structures.handles.length; i++) {
         if (selected.has(structures.handles[i] ?? 0)) {
           const contentId = db.structures.byIndex(structures.kind[i] ?? 0)?.id ?? 'unknown';
           structureCounts.set(contentId, (structureCounts.get(contentId) ?? 0) + 1);
+          const st = structures.state[i] ?? 0;
+          if (st === STATE_BLUEPRINT) {
+            hasDormantBlueprint = true;
+          } else if (st === STATE_WAITING) {
+            hasWaitingBlueprint = true;
+          }
         }
       }
     }
@@ -112,6 +122,8 @@ const multiOwn = defineInspectorSubject({
     return {
       kind: 'multi_own',
       count: selected.size > 0 ? selected.size : subject.count,
+      hasDormantBlueprint,
+      hasWaitingBlueprint,
       breakdown,
     };
   },
@@ -139,7 +151,8 @@ const multiOwn = defineInspectorSubject({
         })}
         <InspectorActions
           actions={actions}
-          showActivate={actions.canActivate}
+          showActivate={actions.canActivate && view.hasDormantBlueprint}
+          showDeactivate={actions.canActivate && view.hasWaitingBlueprint}
           showDemolish={actions.canDemolish}
         />
         <div className={styles['mutedText']}>{t('panel.multi_hint')}</div>

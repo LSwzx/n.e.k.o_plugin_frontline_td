@@ -69,6 +69,12 @@ const relationSchema = s.object({
   relation: s.enumOf(['hostile', 'allied', 'neutral'] as const),
 });
 
+const neutralRuinSchema = s.object({
+  structure: s.contentId(),
+  x: s.int({ min: 0 }),
+  y: s.int({ min: 0 }),
+});
+
 const matchSetupSchema = s.object({
   formatVersion: s.literal(1),
   packs: s.array(packSchema, { maxLength: 64 }),
@@ -77,6 +83,7 @@ const matchSetupSchema = s.object({
   mode: s.optional(s.contentId()),
   factions: s.array(factionSchema, { maxLength: 16 }),
   relations: s.array(relationSchema, { maxLength: 256 }),
+  neutralRuins: s.optional(s.array(neutralRuinSchema, { maxLength: 64 })),
 });
 
 export type MatchSetup = Infer<typeof matchSetupSchema>;

@@ -7,6 +7,8 @@ export type Intent =
   | { kind: 'runtime.restart' }
   // Steps the speed index by delta over SPEED_STEPS (M4: -/= keys).
   | { kind: 'runtime.speed_step'; delta: number }
+  | { kind: 'runtime.set_speed'; index: number }
+  | { kind: 'pause.undo' }
   | { kind: 'dev.toggle_panel' }
   | { kind: 'camera.toggle_mode' }
   | { kind: 'camera.toggle_lock' }
@@ -33,6 +35,8 @@ export type Intent =
   | { kind: 'demolish.confirm' }
   | { kind: 'demolish.click'; x: number; y: number }
   | { kind: 'selection.activate' }
+  | { kind: 'selection.deactivate' }
+  | { kind: 'build.rebuild_all' }
   // Road tool: R toggles the mode, Enter confirms the selection,
   // road.click comes from the pointer while road tool is active.
   | { kind: 'road.toggle' }

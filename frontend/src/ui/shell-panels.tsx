@@ -115,8 +115,8 @@ function ToastsPanel({ ctx }: HudPanelProps) {
   );
 }
 
-function GaugePanel({ ctx }: HudPanelProps) {
-  return <GaugePill client={ctx.client} />;
+function GaugePanel() {
+  return <GaugePill />;
 }
 
 // Demolish confirmation (danger) or the active secondary-tool banner

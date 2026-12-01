@@ -51,11 +51,15 @@ export function structureParts(
   _x?: number,
   _y?: number,
   phase: 'site' | 'complete' = 'complete',
+  _tick?: number,
+  _costScaleBp?: number,
+  startHpBp = SITE_START_HP_BP,
 ): SpawnInit {
   const init: Part[] = [];
   if (kind.hp !== undefined) {
     const max = kind.hp * MILLI;
-    const hp = phase === 'site' ? Math.max(1, floorDiv(max * SITE_START_HP_BP, 10000)) : max;
+    const clampedBp = Math.max(1, Math.min(10000, Math.trunc(startHpBp)));
+    const hp = phase === 'site' ? Math.max(1, floorDiv(max * clampedBp, 10000)) : max;
     init.push([Health, { hp, max, baseMax: max }]);
   }
   init.push([Targetable, { radius: Math.max(kind.footprint.w, kind.footprint.h) / 2 }]);

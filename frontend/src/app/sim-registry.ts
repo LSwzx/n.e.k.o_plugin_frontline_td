@@ -57,6 +57,8 @@ export interface SimModulesResult {
 export interface SimModulesOptions {
   // Per-faction fog mode from the match setup (M5); absent = all fog.
   vision?: ReadonlyMap<number, 'fog' | 'omniscient'>;
+  // Initial unowned capture ruins spawned on match start (ADR 0069).
+  neutralRuins?: readonly { kind: number; x: number; y: number }[];
 }
 
 export function createSimModules(
@@ -116,8 +118,11 @@ export function createSimModules(
     segmentParts: [logisticsRoadParts, combatRoadParts],
     ruinParts: [captureRuinParts],
     starts,
+    ...(options.neutralRuins !== undefined ? { neutralRuins: options.neutralRuins } : {}),
     healthBp: healthFraction,
     visible: vision.api.visible,
+    explored: vision.api.explored,
+    rememberedOccupied: vision.api.rememberedOccupied,
   });
   const units = createUnitsModule(
     db,

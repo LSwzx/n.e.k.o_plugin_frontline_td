@@ -238,6 +238,29 @@ describe('resolveSetup', () => {
     const combatSection = inspection?.sections[COMBAT_INSPECTOR_ID] as CombatInspection | undefined;
     expect(combatSection?.max).toBe(Math.floor(robot.hp * MILLI * 1.5));
   });
+
+  it('rejects duplicate/overlapping neutralRuins and ruins overlapping start structures', () => {
+    const dupSetup: MatchSetup = {
+      ...defaultSetup(1),
+      neutralRuins: [
+        { structure: contentId('frontline_td:outpost'), x: 20, y: 20 },
+        { structure: contentId('frontline_td:outpost'), x: 21, y: 21 },
+      ],
+    };
+    const dupRes = resolveSetup(dupSetup);
+    expect('error' in dupRes && dupRes.error).toContain('overlaps');
+
+    const baseRuin = defaultSetup(1);
+    const f1Start = baseRuin.factions[0]?.start?.structures?.[0];
+    if (f1Start === undefined) {
+      throw new Error('missing start structure');
+    }
+    const overlapStartRes = resolveSetup({
+      ...baseRuin,
+      neutralRuins: [{ structure: contentId('frontline_td:outpost'), x: f1Start.x, y: f1Start.y }],
+    });
+    expect('error' in overlapStartRes && overlapStartRes.error).toContain('overlaps');
+  });
 });
 
 describe('registry determinism', () => {

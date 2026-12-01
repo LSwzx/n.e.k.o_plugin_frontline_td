@@ -5,8 +5,10 @@ import { useEffect, useMemo, useState, type FunctionComponent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useIntentRouter, type IntentDispatch } from '../../../client/intent';
 import { useInteractionStore, type SecondaryTool } from '../../../client/interaction-store';
+import { useRuntimeStore } from '../../../client/runtime-store';
 import type { SimClient, SnapshotPair } from '../../../client/sim-client';
 import { useSnapshotValue } from '../../../client/use-snapshot';
+import { usePausePlanStore } from './pause-plan';
 import { localName, type ContentDb } from '../../../content/index';
 import {
   FactionModifiersChannel,
@@ -24,7 +26,13 @@ import {
 import type { HudPanelProps } from '../../../ui/hud-panels';
 import { ActionButton, SegmentedTabs, TacticalPanel, cx } from '../../../ui/kit/index';
 import { BUILD_CATEGORIES, type BuildCategory } from '../content';
-import { BuildCost, BuildSpeed } from '../protocol';
+import {
+  BuildCost,
+  BuildSpeed,
+  STATE_BLUEPRINT,
+  STRUCT_FLAG_REBUILD,
+  StructuresChannel,
+} from '../protocol';
 import styles from './BuildMenu.module.css';
 
 export type ThumbnailRenderer = (db: ContentDb) => ReadonlyMap<string, string>;
@@ -38,6 +46,7 @@ interface BuildMenuSnapshotSlice {
   readonly unlocks: FactionUnlocksSnapshot | null;
   readonly modifiersEpoch: number;
   readonly unlocksEpoch: number;
+  readonly rebuildCount: number;
 }
 
 const EMPTY_SNAPSHOT_PAIR: SnapshotPair = {
@@ -62,10 +71,24 @@ export function selectBuildMenuSnapshot(pair: SnapshotPair): BuildMenuSnapshotSl
       unlocks: null,
       modifiersEpoch: 0,
       unlocksEpoch: 0,
+      rebuildCount: 0,
     };
   }
   const modifiers = readChannel(snapshot, FactionModifiersChannel);
   const unlocks = readChannel(snapshot, FactionUnlocksChannel);
+  const structures = readChannel(snapshot, StructuresChannel);
+  let rebuildCount = 0;
+  if (structures !== null) {
+    for (let i = 0; i < structures.handles.length; i++) {
+      if (
+        (structures.faction[i] ?? 0) === snapshot.observer &&
+        (structures.state[i] ?? 0) === STATE_BLUEPRINT &&
+        ((structures.flags?.[i] ?? 0) & STRUCT_FLAG_REBUILD) !== 0
+      ) {
+        rebuildCount += 1;
+      }
+    }
+  }
   return {
     snapshot,
     observer: snapshot.observer,
@@ -73,6 +96,7 @@ export function selectBuildMenuSnapshot(pair: SnapshotPair): BuildMenuSnapshotSl
     unlocks,
     modifiersEpoch: modifiers?.epoch ?? 0,
     unlocksEpoch: unlocks?.epoch ?? 0,
+    rebuildCount,
   };
 }
 
@@ -86,6 +110,7 @@ export function sameBuildMenuSnapshot(
     a.unlocks === b.unlocks &&
     a.modifiersEpoch === b.modifiersEpoch &&
     a.unlocksEpoch === b.unlocksEpoch &&
+    a.rebuildCount === b.rebuildCount &&
     (a.snapshot === null) === (b.snapshot === null)
   );
 }
@@ -152,6 +177,9 @@ export function BuildMenuView({
     [t],
   );
 
+  const paused = useRuntimeStore((s) => s.stats?.paused === true);
+  const pauseCancels = usePausePlanStore((s) => s.cancels);
+  const pauseActivates = usePausePlanStore((s) => s.activates);
   const observer = snapshot?.observer ?? 0;
   const buildables = db.structures.list.filter(
     (s) =>
@@ -160,6 +188,22 @@ export function BuildMenuView({
       (category === 'all' || s.build.category === category),
   );
   const demolishing = tool.kind === 'demolish';
+  let rebuildCount = 0;
+  const structures = readChannel(snapshot, StructuresChannel);
+  if (structures !== null) {
+    const skip = paused ? new Set([...pauseCancels, ...pauseActivates]) : null;
+    for (let i = 0; i < structures.handles.length; i++) {
+      const h = structures.handles[i] ?? 0;
+      if (
+        (structures.faction[i] ?? 0) === observer &&
+        (structures.state[i] ?? 0) === STATE_BLUEPRINT &&
+        ((structures.flags?.[i] ?? 0) & STRUCT_FLAG_REBUILD) !== 0 &&
+        (skip === null || !skip.has(h))
+      ) {
+        rebuildCount += 1;
+      }
+    }
+  }
 
   return (
     <TacticalPanel tone="mode" variant="frameless" compact className={styles['panel']}>
@@ -171,6 +215,17 @@ export function BuildMenuView({
           onChange={onCategoryChange}
           ariaLabel={t('hud.mode.build')}
         />
+        {rebuildCount > 0 && (
+          <ActionButton
+            size="sm"
+            variant="primary"
+            onClick={() => {
+              dispatch({ kind: 'build.rebuild_all' });
+            }}
+          >
+            {t('build.rebuild_all', { count: rebuildCount })}
+          </ActionButton>
+        )}
         <ActionButton
           size="sm"
           kbd="C"

@@ -10,8 +10,10 @@ import {
   checkRange,
   makePlacementView,
 } from '../../src/features/construction/rules/index';
-import { PlaceCommand } from '../../src/features/construction/protocol';
 import {
+  ActivateCommand,
+  PlaceCommand,
+  STATE_BLUEPRINT,
   StructuresChannel,
   type ConstructionStructures,
 } from '../../src/features/construction/protocol';
@@ -223,6 +225,13 @@ export function tryBuild(
   if (kind === undefined || kind.build === undefined) {
     return false;
   }
+  const dormant = structures(snapshot, db, (f) => f === Number(faction)).find(
+    (s) => s.kind === kind.index && s.state === STATE_BLUEPRINT,
+  );
+  if (dormant !== undefined) {
+    issue(ActivateCommand.type, { blueprints: [dormant.handle] });
+    return true;
+  }
   const view = makePlacementView(db, map, snapshot, Number(faction));
   const cell = findPlacement(view, ruleOf(kind), near, maxRadius);
   if (cell === null) {
@@ -239,7 +248,9 @@ export function hasStructure(
   kindId: string,
 ): boolean {
   const idx = db.structures.byId(kindId)?.index ?? -1;
-  return structures(snapshot, db, (f) => f === Number(faction)).some((s) => s.kind === idx);
+  return structures(snapshot, db, (f) => f === Number(faction)).some(
+    (s) => s.kind === idx && s.state !== STATE_BLUEPRINT,
+  );
 }
 
 // Creates a tagged squad from the first `size` unsquadded units.

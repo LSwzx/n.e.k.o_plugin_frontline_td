@@ -10,7 +10,13 @@ import { readChannel, readLayer } from '../../../core/index';
 import type { Snapshot } from '../../../core/index';
 import type { ContentDb, ResolvedMap } from '../../../content/index';
 import type { PlacementRule, PlacementView } from './placement';
-import { StructuresChannel, STATE_BLUEPRINT, STATE_OPERATIONAL, STATE_WAITING } from '../protocol';
+import {
+  StructuresChannel,
+  STATE_BLUEPRINT,
+  STATE_DEMOLISHING,
+  STATE_OPERATIONAL,
+  STATE_WAITING,
+} from '../protocol';
 import { SERVICE_LAYER_ID } from '../../logistics/protocol';
 import {
   TERRAIN_BLOCKED_LAYER_ID,
@@ -18,7 +24,7 @@ import {
   TERRAIN_SURFACE_LAYER_ID,
 } from '../../terrain/protocol';
 import { DenseUnitsChannel } from '../../units/protocol';
-import { VisionMemoryChannel } from '../../vision/protocol';
+import { VISION_STATE_LAYER_ID, VisionMemoryChannel } from '../../vision/protocol';
 
 // Conservative edge-to-edge estimate between two footprints: centre
 // distance minus each footprint's half extent along the dominant axis.
@@ -37,6 +43,13 @@ function edgeDistance(
   return Math.sqrt(dx * dx + dy * dy);
 }
 
+export interface PlacementViewOptions {
+  // Blueprint placements can reserve over own demolishing structures.
+  readonly blueprint?: boolean;
+  // Structure or blueprint handles marked for cancel/removal during pause planning.
+  readonly freedHandles?: ReadonlySet<number>;
+}
+
 export function makePlacementView(
   db: ContentDb,
   map: ResolvedMap,
@@ -48,59 +61,87 @@ export function makePlacementView(
   isHostile?: (faction: number) => boolean,
   // Optional client-queued footprints (e.g. paused placements awaiting tick).
   extraReservations?: readonly { x: number; y: number; w: number; h: number }[],
+  opts?: PlacementViewOptions,
 ): PlacementView {
   const hostile = isHostile ?? ((f) => f !== 0 && f !== observer);
+  const allowOwnDemolishing = opts?.blueprint === true;
+  const freedHandles = opts?.freedHandles;
   const { width, height } = map.grid;
   const heights = readLayer(snapshot, TERRAIN_HEIGHT_LAYER_ID) ?? map.grid.heights;
   const surfaces = readLayer(snapshot, TERRAIN_SURFACE_LAYER_ID) ?? map.grid.surfaces;
   const blocked = readLayer(snapshot, TERRAIN_BLOCKED_LAYER_ID) ?? undefined;
   const service = readLayer(snapshot, `${SERVICE_LAYER_ID}#${observer}`) ?? undefined;
+  const vision = readLayer(snapshot, `${VISION_STATE_LAYER_ID}#${observer}`) ?? undefined;
   const groundCls = db.movementClasses.byId('frontline_td:ground')?.index ?? 0;
   const channel = readChannel(snapshot, StructuresChannel) ?? undefined;
 
   const inBounds = (x: number, y: number): boolean => x >= 0 && y >= 0 && x < width && y < height;
   const idx = (x: number, y: number): number => y * width + x;
+  const cellVisible = (x: number, y: number): boolean =>
+    vision === undefined ? true : inBounds(x, y) && (vision[idx(x, y)] ?? 0) === 2;
+  const cellExplored = (x: number, y: number): boolean =>
+    vision === undefined ? true : inBounds(x, y) && (vision[idx(x, y)] ?? 0) >= 1;
 
   // Own footprints from the channel: blueprints reserve, completed nodes
-  // are `connects` anchors.
+  // are `connects` anchors. Visible/remembered non-reservation structures
+  // build an observer-safe occupancy overlay when vision fog is active.
   const reservations: { x: number; y: number; w: number; h: number }[] =
     extraReservations !== undefined ? [...extraReservations] : [];
+  const knownOccupied: { x: number; y: number; w: number; h: number }[] = [];
+  const demolishingOwn: { x: number; y: number; w: number; h: number }[] = [];
+  const freedOwn: { x: number; y: number; w: number; h: number }[] = [];
   const nodes: { x: number; y: number; w: number; h: number; connect: number }[] = [];
   const excluders: { cx: number; cy: number; r: number }[] = [];
   if (channel !== undefined) {
     for (let i = 0; i < channel.handles.length; i++) {
+      const handle = channel.handles[i] ?? 0;
       const kind = db.structures.byIndex(channel.kind[i] ?? 0);
       if (kind === undefined) {
         continue;
       }
       const x = channel.x[i] ?? 0;
       const y = channel.y[i] ?? 0;
+      const w = kind.footprint.w;
+      const h = kind.footprint.h;
       const state = channel.state[i] ?? 0;
       const faction = channel.faction[i] ?? 0;
       if (faction === observer) {
         if (state === STATE_BLUEPRINT || state === STATE_WAITING) {
-          reservations.push({ x, y, w: kind.footprint.w, h: kind.footprint.h });
-        } else if (state === STATE_OPERATIONAL && kind.node !== undefined) {
-          nodes.push({
-            x,
-            y,
-            w: kind.footprint.w,
-            h: kind.footprint.h,
-            connect: kind.node.connect,
+          if (freedHandles === undefined || !freedHandles.has(handle)) {
+            reservations.push({ x, y, w, h });
+          }
+          continue;
+        }
+        if (freedHandles !== undefined && freedHandles.has(handle)) {
+          // Only pre-completion sites vanish immediately on cancel; operational
+          // buildings still require demolishTicks and stay occupied until finished.
+          if (state !== STATE_OPERATIONAL && state !== STATE_DEMOLISHING) {
+            freedOwn.push({ x, y, w, h });
+            continue;
+          }
+        }
+        if (state === STATE_DEMOLISHING && allowOwnDemolishing) {
+          demolishingOwn.push({ x, y, w, h });
+          continue;
+        }
+        knownOccupied.push({ x, y, w, h });
+        if (state === STATE_OPERATIONAL && kind.node !== undefined) {
+          nodes.push({ x, y, w, h, connect: kind.node.connect });
+        }
+      } else {
+        knownOccupied.push({ x, y, w, h });
+        if (state === STATE_OPERATIONAL && kind.exclusion !== undefined && hostile(faction)) {
+          excluders.push({
+            cx: x + w / 2,
+            cy: y + h / 2,
+            r: kind.exclusion,
           });
         }
-      } else if (state === STATE_OPERATIONAL && kind.exclusion !== undefined && hostile(faction)) {
-        excluders.push({
-          cx: x + kind.footprint.w / 2,
-          cy: y + kind.footprint.h / 2,
-          r: kind.exclusion,
-        });
       }
     }
   }
-  // Remembered hostile structures (vision memory) keep excluding: the
-  // sim still applies the zone while the structure may be alive unseen.
-  // Memory rows only ever list non-visible rows, so no live-row dupes.
+  // Remembered non-own structures (vision memory) keep excluding and keep
+  // occupying their remembered footprint while out of live sight.
   const memory = readChannel(snapshot, VisionMemoryChannel) ?? undefined;
   if (memory !== undefined) {
     for (let i = 0; i < memory.handles.length; i++) {
@@ -108,13 +149,14 @@ export function makePlacementView(
       if (kind === undefined) {
         continue;
       }
+      const x = memory.x[i] ?? 0;
+      const y = memory.y[i] ?? 0;
+      knownOccupied.push({ x, y, w: kind.footprint.w, h: kind.footprint.h });
       if (
         (memory.state[i] ?? -1) === STATE_OPERATIONAL &&
         kind.exclusion !== undefined &&
         hostile(memory.faction[i] ?? 0)
       ) {
-        const x = memory.x[i] ?? 0;
-        const y = memory.y[i] ?? 0;
         excluders.push({
           cx: x + kind.footprint.w / 2,
           cy: y + kind.footprint.h / 2,
@@ -123,6 +165,12 @@ export function makePlacementView(
       }
     }
   }
+
+  const inRects = (
+    rects: readonly { x: number; y: number; w: number; h: number }[],
+    x: number,
+    y: number,
+  ): boolean => rects.some((r) => x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h);
 
   return {
     width,
@@ -132,9 +180,21 @@ export function makePlacementView(
       (db.surfaces.byIndex(surfaces[idx(x, y)] ?? 0)?.costs[groundCls] ?? -1) >= 0,
     heightAt: (x, y) => (inBounds(x, y) ? (heights[idx(x, y)] ?? 0) : -1),
     isRamp: (x, y) => inBounds(x, y) && (map.grid.ramps[idx(x, y)] ?? 0) !== 0,
-    blocked: (x, y) => inBounds(x, y) && (blocked?.[idx(x, y)] ?? 0) !== 0,
-    reservedByOwn: (x, y) =>
-      reservations.some((r) => x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h),
+    blocked: (x, y) => {
+      if (!inBounds(x, y)) {
+        return false;
+      }
+      if (vision !== undefined) {
+        // Fog-safe occupancy: never read unfiltered TERRAIN_BLOCKED_LAYER_ID when
+        // a vision layer is active, so unseen enemy structures are not leaked.
+        return inRects(knownOccupied, x, y);
+      }
+      if ((blocked?.[idx(x, y)] ?? 0) === 0) {
+        return false;
+      }
+      return !inRects(demolishingOwn, x, y) && !inRects(freedOwn, x, y);
+    },
+    reservedByOwn: (x, y) => inRects(reservations, x, y),
     covered: (x, y) => inBounds(x, y) && (service?.[idx(x, y)] ?? 0) !== 0,
     depositAt: (x, y) =>
       inBounds(x, y) ? (db.surfaces.byIndex(surfaces[idx(x, y)] ?? 0)?.deposit ?? -1) : -1,
@@ -162,6 +222,8 @@ export function makePlacementView(
         const dy = y + 0.5 - e.cy;
         return dx * dx + dy * dy <= e.r * e.r;
       }),
+    explored: cellExplored,
+    visible: cellVisible,
   };
 }
 
@@ -209,16 +271,25 @@ export function evaluateFootprintCells(
     return count;
   }
   if (rule.requiresDeposit >= 0) {
+    let allExplored = true;
     let depositFound = false;
-    for (let dy = 0; dy < rule.h && !depositFound; dy++) {
+    for (let dy = 0; dy < rule.h; dy++) {
       for (let dx = 0; dx < rule.w; dx++) {
-        if (view.depositAt(x + dx, y + dy) === rule.requiresDeposit) {
-          depositFound = true;
+        const cx = x + dx;
+        const cy = y + dy;
+        if (view.explored?.(cx, cy) === false) {
+          allExplored = false;
           break;
         }
+        if (view.depositAt(cx, cy) === rule.requiresDeposit) {
+          depositFound = true;
+        }
+      }
+      if (!allExplored) {
+        break;
       }
     }
-    if (!depositFound) {
+    if (!allExplored || !depositFound) {
       out.fill(0, 0, count);
       return count;
     }
@@ -228,7 +299,13 @@ export function evaluateFootprintCells(
     for (let dx = 0; dx < rule.w; dx++) {
       const cx = x + dx;
       const cy = y + dy;
-      if (cx >= 0 && cy >= 0 && cx < view.width && cy < view.height) {
+      if (
+        cx >= 0 &&
+        cy >= 0 &&
+        cx < view.width &&
+        cy < view.height &&
+        view.explored?.(cx, cy) !== false
+      ) {
         anchorH = view.heightAt(cx, cy);
         break;
       }
@@ -244,27 +321,31 @@ export function evaluateFootprintCells(
       }
       const cx = x + dx;
       const cy = y + dy;
-      let ok =
+      let cellCode =
         cx >= 0 &&
         cy >= 0 &&
         cx < view.width &&
         cy < view.height &&
+        view.explored?.(cx, cy) !== false &&
         view.passable(cx, cy) &&
         !view.isRamp(cx, cy) &&
         view.heightAt(cx, cy) === anchorH &&
         !view.blocked(cx, cy) &&
-        !view.reservedByOwn(cx, cy);
-      if (ok && units !== null) {
+        !view.reservedByOwn(cx, cy)
+          ? 1
+          : 0;
+      if (cellCode === 1 && units !== null) {
         for (let i = 0; i < units.handles.length; i++) {
           const px = units.x[i] ?? 0;
           const py = units.y[i] ?? 0;
           if (px >= cx && px < cx + 1 && py >= cy && py < cy + 1) {
-            ok = false;
+            // 2 marks transient mover overlap (auto-queues to STATE_WAITING on click).
+            cellCode = 2;
             break;
           }
         }
       }
-      out[idx++] = ok ? 1 : 0;
+      out[idx++] = cellCode;
     }
   }
   return count;

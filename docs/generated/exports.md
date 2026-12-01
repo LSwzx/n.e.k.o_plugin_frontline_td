@@ -220,7 +220,8 @@
 | `ConstructionSiteSlot` | type | Delivered vs required cargo amounts for a single construction site slot. |
 | `ConstructionStateName` | type | String state names corresponding to StructuresChannel row states. |
 | `ConstructionStructures` | interface | Per-observer structures snapshot table covering blueprints, sites, operational structures, and ruins. |
-| `PlaceCommand` | command def | construction.place: kind is a structure content id; blueprint spawns a reservation instead of a site. |
+| `DeactivateCommand` | command def | construction.deactivate: return activated waiting blueprints to dormant reservation. |
+| `PlaceCommand` | command def | construction.place: kind is a structure content id; blueprint spawns a reservation instead of a site (activate=true enters STATE_WAITING). |
 | `ROAD_SEGMENT_TAGS` | const | Subject tags assigned to road-segment build entities and matched by RoadPanel previews. |
 | `RoadSegmentDesc` | interface | Data handed to the injected road-segment parts factories (logistics contributes site slots + FixedAttach, combat Health + Targetable). |
 | `RoadWorks` | interface | Per-observer road-works snapshot: live segments plus planned projects. |
@@ -234,9 +235,16 @@
 | `STATE_RUIN` | const | Structures channel row state: destroyed capture structure ruin awaiting capture. |
 | `STATE_SITE` | const | Structures channel row state: active construction site under construction. |
 | `STATE_WAITING` | const | Structures channel row state: activated blueprint waiting on placement blockers. |
+| `STRUCT_FLAG_REBUILD` | const |  |
 | `StructuresChannel` | channel def | Snapshot channel carrying visible structures and own blueprints per observer. |
 | `structureStateName` | function | Converts a numeric StructuresChannel state code into its string state name. |
 | `UpgradeLinksCommand` | command def | construction.upgrade_links: order road projects on links between own nodes (a/b are node entity handles); level is a roadLevels index. |
+| `WAITING_LOCKED` | const |  |
+| `WAITING_NO_VISION` | const |  |
+| `WAITING_NONE` | const | Waiting-reason codes packed into StructuresChannel.waitingReason. |
+| `WAITING_UNITS_IN_WAY` | const |  |
+| `waitingReasonCode` | function |  |
+| `waitingReasonName` | function |  |
 
 ## src/features/construction/render/index.ts
 
@@ -279,10 +287,12 @@
 | `constructionInspectorSubjects` | const |  |
 | `constructionMinimapMarks` | const |  |
 | `createConstructionHudPanels` | function |  |
+| `findOverlappingDraftIdForHandle` | function | Returns the first unflushed draft id overlapping `handle`'s footprint in `snapshot`. |
 | `findOwnStructureAt` | function | Own structure whose footprint contains (x, y) — also used by selection's pickAt through the ui index. |
 | `pickDemolishableByRay` | function |  |
 | `subscribeGhostSync` | function |  |
 | `ThumbnailRenderer` | type |  |
+| `usePausePlanStore` | const |  |
 
 ## src/features/logistics/content.ts
 

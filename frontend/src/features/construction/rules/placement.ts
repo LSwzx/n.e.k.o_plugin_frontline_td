@@ -29,14 +29,19 @@ export interface PlacementView {
   // Surface deposit cargo index at the cell, -1 when none (batch C).
   depositAt(x: number, y: number): number;
   connects(rule: PlacementRule, x: number, y: number): boolean;
-  // Footprint centre inside a hostile operational structure's exclusion
-  // radius (outpost 12, hive 16). Evaluated on the centre cell only.
+  // Hostile build-exclusion radius in cells (outpost 12, hive 16). Evaluated on centre cell.
   excluded(x: number, y: number): boolean;
+  // Vision queries (optional — omitted by isolated unit tests without fog):
+  // explored() must hold for every footprint cell (blocks black-fog probing),
+  // visible() must hold for at least one footprint cell to spawn/start a site.
+  explored?(x: number, y: number): boolean;
+  visible?(x: number, y: number): boolean;
 }
 
 export const FOOTPRINT_CODES = [
   'ok',
   'out_of_bounds',
+  'unexplored',
   'terrain',
   'uneven',
   'occupied',
@@ -45,7 +50,13 @@ export const FOOTPRINT_CODES = [
 ] as const;
 export type FootprintCode = (typeof FOOTPRINT_CODES)[number];
 
-export const RANGE_CODES = ['ok', 'hostile_zone', 'not_covered', 'not_connected'] as const;
+export const RANGE_CODES = [
+  'ok',
+  'no_vision',
+  'hostile_zone',
+  'not_covered',
+  'not_connected',
+] as const;
 export type RangeCode = (typeof RANGE_CODES)[number];
 
 // One pass per check category so the reason precedence is the code
@@ -68,6 +79,9 @@ export function checkFootprint(
   };
   if (!cells((cx, cy) => cx >= 0 && cy >= 0 && cx < view.width && cy < view.height)) {
     return 'out_of_bounds';
+  }
+  if (!cells((cx, cy) => view.explored?.(cx, cy) !== false)) {
+    return 'unexplored';
   }
   if (!cells((cx, cy) => view.passable(cx, cy) && !view.isRamp(cx, cy))) {
     return 'terrain';
@@ -98,6 +112,20 @@ export function checkRange(
   y: number,
   view: PlacementView,
 ): RangeCode {
+  if (view.visible !== undefined) {
+    let anyVisible = false;
+    for (let dy = 0; dy < rule.h && !anyVisible; dy++) {
+      for (let dx = 0; dx < rule.w; dx++) {
+        if (view.visible(x + dx, y + dy)) {
+          anyVisible = true;
+          break;
+        }
+      }
+    }
+    if (!anyVisible) {
+      return 'no_vision';
+    }
+  }
   const cx = x + Math.floor(rule.w / 2);
   const cy = y + Math.floor(rule.h / 2);
   // Hostile exclusion zones deny construction before coverage and

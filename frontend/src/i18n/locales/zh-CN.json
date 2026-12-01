@@ -85,7 +85,8 @@
     "hints": "F1-F3 模式 | Tab 视角 | WASD 平移 | Q/E 旋转 | N 归北 | Space 暂停 | K 快捷键",
     "help_button_hint": "快捷键说明 (K)",
     "threat": "敌军集结中 · 约 {{count}} 单位 · {{time}} 后进攻",
-    "queued_paused": "已加入建造队列（暂停中，恢复后生效）",
+    "queued_paused": "已加入暂停规划（恢复后生效）",
+    "pause_undone": "已撤销上一步暂停规划",
     "fullscreen": "全屏",
     "fullscreen_unsupported": "仅在 NEKO 面板内可用",
     "display": {
@@ -115,6 +116,7 @@
     },
     "key": {
       "pause": "暂停 / 继续",
+      "pause_undo": "撤销上一步暂停规划",
       "speed": "调整游戏速度",
       "camera": "切换观战 / 战术视角",
       "pan": "平移镜头",
@@ -152,13 +154,15 @@
     "time_sec": "{{s}}秒",
     "demolish_btn": "拆除",
     "demolish_button": "拆除",
-    "demolish_hint": "拆除 / 取消 (C / Del)：无选中时进入拆除工具，选中运转中建筑需二次确认"
+    "demolish_hint": "拆除 / 取消 (C / Del)：无选中时进入拆除工具，选中运转中建筑需二次确认",
+    "rebuild_all": "重建受损 ({{count}})"
   },
   "inspector": {
     "unpin": "取消固定 (Esc)",
     "activate_btn": "G 开工",
     "demolish_btn": "C 拆除",
     "activate_action": "开工",
+    "deactivate_action": "暂停",
     "demolish_action": "拆除",
     "confirm_demolish_btn": "确认拆除",
     "coords": "({{x}}, {{y}})",
@@ -188,7 +192,10 @@
     "node_summary": "节点 连接 {{connect}} · 服务 {{service}} · 车辆 {{vehicles}}",
     "warehouse_tag": "仓库",
     "bottleneck_at": "瓶颈 ({{x}}, {{y}})",
-    "waiting_locked": "等待：未解锁"
+    "waiting_locked": "等待：未解锁",
+    "queued_cancel": "已排入拆除",
+    "queued_activate": "已排入开工",
+    "queued_deactivate": "已排入暂停"
   },
   "surface": {
     "ground": "平地",
@@ -240,6 +247,8 @@
   },
   "reason": {
     "out_of_bounds": "超出地图边界",
+    "unexplored": "位于未探索黑雾中",
+    "no_vision": "需要实时视野才可开工",
     "terrain": "地形不可通行",
     "uneven": "地面不平整",
     "occupied": "格子被占用",
@@ -274,6 +283,7 @@
   },
   "state": {
     "blueprint": "蓝图",
+    "rebuild_blueprint": "战毁重建蓝图",
     "waiting": "待开工",
     "site": "建造中",
     "operational": "运转中",

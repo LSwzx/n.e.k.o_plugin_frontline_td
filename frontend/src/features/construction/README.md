@@ -7,24 +7,22 @@
 
 ## 公开接口
 - `sim/index.ts`：`createConstructionModule(db, terrain, logistics, opts)`
-  （`opts` 注入 `structureParts`/`starts` 与可选 `segmentParts`/`healthBp`/
-  `ruinParts`/`visible`）；`structureStateOf` 读工地/废墟状态；`Structure`/`Core`。
-- `protocol.ts`：三项 `StatDef`——`BuildSpeed`（`linear`）、
-  `BuildCost`（`hyperbolic`）、`SalvageRate`（`sigmoid`）（ADR 0067）；
-  `PlaceCommand`/`ActivateCommand`/`CancelCommand`/`UpgradeLinksCommand`、
-  `ConstructionCompleted`（issuer 可见）、`StructuresChannel`（含 `paidCostBp`）/
-  `SalvageChannel`/`RoadWorksChannel`、`CONSTRUCTION_INSPECTOR_ID` 与状态码。
+  （`opts` 注入 `structureParts`/`starts`/`neutralRuins` 与可选 `segmentParts`/
+  `healthBp`/`ruinParts`/`visible`/`explored`/`rememberedOccupied`）；`structureStateOf`；`Structure`/`Core`。
+- `protocol.ts`：三项 `StatDef`——`BuildSpeed`、`BuildCost`、`SalvageRate`（ADR 0067）；
+  `PlaceCommand`/`ActivateCommand`/`DeactivateCommand`/`CancelCommand`/
+  `UpgradeLinksCommand`、`ConstructionCompleted`、`StructuresChannel`（含 `paidCostBp`/
+  `waitingReason`/`flags`）、`SalvageChannel`/`RoadWorksChannel` 与等待/状态码。
 - `rules/index.ts`：`checkFootprint`/`checkRange`、`FOOTPRINT_CODES`/
-  `RANGE_CODES`、`makePlacementView`/`hasUnitsInFootprint`/
-  `evaluateFootprintCells`（幽灵预览与 eval 共用）、取消分类与退款规则。
+  `RANGE_CODES`（含 `unexplored`/`no_vision`）、`makePlacementView`（迷雾安全占位）/
+  `hasUnitsInFootprint`/`evaluateFootprintCells`、取消分类与退款规则。
 - `content.ts`：结构基础字段、`BUILD_CATEGORIES`、
   `STRUCTURE_SILHOUETTES`/`STRUCTURE_GLYPHS`。
-- `render/index.ts`：`constructionSceneLayers`（Structures 地基底座收窄至
-  逻辑占位内与蓝图同宽、结构 HP、RoadWorks、道路段 HP、Ghost 逐格红绿预览与
-  `WeaponRange`、Exclusion）、`renderStructureThumbnails`。
-- `ui/index.tsx`：`createConstructionHudPanels`（BuildMenu 解锁与 `BuildCost`）、
+- `render/index.ts`：`constructionSceneLayers`（底座与蓝图同宽、重建蓝图琥珀着色、
+  HP、RoadWorks、Ghost 逐格红绿/琥珀预览与暂停草稿高亮）、`renderStructureThumbnails`。
+- `ui/index.tsx`：`createConstructionHudPanels`（含一键激活重建蓝图按钮）、
   `constructionInspectorSubjects`、`constructionCanvasIntents`、
-  `constructionMinimapMarks`/`subscribeGhostSync`（含 Shift 蓝图与 `units_in_way`）。
+  `usePausePlanStore`/`findOverlappingDraftIdForHandle`、`subscribeGhostSync`。
 - 导出全表见 [exports.md](../../../../docs/generated/exports.md) 与
   [contracts.md](../../../../docs/generated/contracts.md)。
 
@@ -39,34 +37,19 @@
   `frontline_td:construction.road_projects`。
 
 ## 不变量
-- 所有命令先完整校验再改动，`PlaceCommand` 与蓝图激活边界均重验 `requiresUnlock`
-  （未解锁拒绝/阻塞 `locked`）；非法或他阵营句柄跳过，`CancelCommand` 对同 tick 已排队实体跳过。
-- 占地校验顺序：边界 → 地形/坡道 → 等高 → 动态占用 → 自身预订 → 需求矿床；
-  节点建筑另要求连通己方完工网络。
-- 蓝图放置只验占地并写预订，延后 `checkRange` 与重验 `requiresUnlock` 至激活排期；
-  占格单位使直接放置拒绝 `units_in_way` 并使激活保持等待（`not_covered`/
-  `not_connected`/`hostile_zone`/`occupied`/`reserved`/`units_in_way`/`terrain`/`locked`）。
-- 建造/拆除/道路段进度按毫工基准经 `BuildSpeed` 推进，建造受已交付材料封顶
-  并按进展经 `HealIntent` 从 `SITE_START_HP_BP` 线性增血（保留战损差值）；
-  工地、道路段与 `BuildMenu` 统一按 `BuildCost` 缩放需求并同步 `paidCostBp`；
-  拆除返还按实付上限经 `SalvageRate` 缩放（免费重建 `paidCostBp = 0`，ADR 0067）。
-- 取消工地按已交付量退款、拆除生成废料 export 槽；`salvage`/
-  `frontline_td:construction.roadworks` 仅观察者己方可见，`structures` 经注入
-  `VisibilityQuery` 过滤（ADR 0039）。
-- 带 `capture` 档案的结构死亡生成 `Ruin`（无 `Faction`、占地保持封锁）；敌对
-  运营 `exclusion` 结构周围禁建（`hostile_zone`）。
-- `UpgradeLinksCommand` 校验等级与己方链路、跳过重复与已达标格并拒绝空批；
-  道路项目按上游→下游逐段施工（遇 `upstream` 节点失效触发死节点守卫），完工铺路，
-  取消退已交付材料进 `Salvage`（已铺格不回滚），战毁 `RoadSegment` 终止项目且不掉废料。
+- 所有命令先校验再改动：`unexplored`（黑雾）先于地形/矿点硬拒，探索灰雾允许放蓝图，
+  直接建造与自动开工需实时视野；灰雾与跨视野等待蓝图均脱敏，不泄露迷雾敌建/敌军。
+- `Blueprint` 双向切换激活与休眠并缓存 `waitingReason`；可预订己方拆除中建筑；
+  直放遇 `units_in_way` 自动落等待蓝图；普通战毁留重建蓝图，`capture` 取消/战毁均变废墟。
+- 暂停期间建造/激活/取消进客户端可撤销的 `usePausePlanStore`，恢复时确定性刷出；
+  建造进度受已交付材料封顶并随 `HealIntent` 升至满血，`paidCostBp` 锁定拆除返还上限。
+- `capture` 结构战毁生成 `Ruin`；`UpgradeLinksCommand` 逐段铺路并校验上游节点。
 
 ## 对应设计
 - [ADR 0012](../../../../docs/adr/0012-construction-as-entity.md)、
-  [ADR 0029](../../../../docs/adr/0029-construction-implementation.md)、
   [ADR 0038](../../../../docs/adr/0038-outposts-ruins-capture-exclusion.md)、
   [ADR 0039](../../../../docs/adr/0039-vision-fog-of-war.md)、
-  [ADR 0040](../../../../docs/adr/0040-entity-id-reuse-component-reads.md)、
   [ADR 0047](../../../../docs/adr/0047-component-ownership-manifest.md)、
-  [ADR 0062](../../../../docs/adr/0062-client-contribution-registry.md)、
-  [ADR 0063](../../../../docs/adr/0063-field-visual-pipeline-hud-and-camera-evolution.md)、
-  [ADR 0067](../../../../docs/adr/0067-global-stat-curves-modifier-and-unlock-domains.md)。
+  [ADR 0067](../../../../docs/adr/0067-global-stat-curves-modifier-and-unlock-domains.md)、
+  [ADR 0069](../../../../docs/adr/0069-construction-lifecycle-pause-plan-rebuild-and-capture.md)。
 - [architecture.md §6.10](../../../../docs/design/architecture.md#610-建造)。

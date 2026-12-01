@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useCameraStore } from '../client/camera-store';
 import { useInspectorStore } from '../client/inspector-store';
 import { DEMOLISH_CONFIRM_MS, useInteractionStore } from '../client/interaction-store';
+import { useRuntimeStore } from '../client/runtime-store';
 import { useSelectionStore } from '../client/selection-store';
 import { resetClientState } from '../client/session';
 import type { SimClient, SnapshotPair } from '../client/sim-client';
@@ -15,11 +16,16 @@ import type { Snapshot } from '../core/index';
 import {
   ActivateCommand,
   CancelCommand,
+  DeactivateCommand,
+  PlaceCommand,
   STATE_BLUEPRINT,
   STATE_OPERATIONAL,
+  STATE_WAITING,
+  STRUCT_FLAG_REBUILD,
   StructuresChannel,
   UpgradeLinksCommand,
 } from '../features/construction/protocol';
+import { usePausePlanStore } from '../features/construction/ui/index';
 import { LogisticsNetworkChannel } from '../features/logistics/protocol';
 import { useRoadToolStore } from '../features/logistics/ui/index';
 import { SquadsChannel, SquadsCreate } from '../features/squads/protocol';
@@ -420,13 +426,34 @@ describe('intent router', () => {
     expect(client.submitted).toHaveLength(0);
   });
 
-  it('selection.activate submits the selected blueprints', () => {
-    const client = fakeClient(null);
+  it('selection.activate filters to own dormant blueprints and submits ActivateCommand', () => {
+    const turretIdx = structureIndex('frontline_td:turret');
+    const latest = {
+      observer: 1,
+      channels: {
+        [StructuresChannel.id]: {
+          handles: new Float64Array([11, 22, 33]),
+          kind: new Uint16Array([turretIdx, turretIdx, turretIdx]),
+          x: new Uint16Array([2, 4, 6]),
+          y: new Uint16Array([2, 4, 6]),
+          faction: new Uint16Array([1, 1, 1]),
+          state: new Uint8Array([STATE_BLUEPRINT, STATE_BLUEPRINT, STATE_OPERATIONAL]),
+          progressBp: new Uint16Array([0, 0, 10000]),
+          hpBp: new Uint16Array([10000, 10000, 10000]),
+          paidCostBp: new Uint32Array([10000, 10000, 10000]),
+        },
+      },
+      layers: {},
+      events: [],
+      tick: 1,
+    } as unknown as Snapshot;
+    const client = fakeClient(latest);
     const router = createIntentRouter({ client, db });
-    useSelectionStore.getState().setSelection(new Set([11, 22]), false);
+    useSelectionStore.getState().setSelection(new Set([11, 22, 33]), false);
     router.dispatch({ kind: 'selection.activate' });
     expect(client.submitted).toHaveLength(1);
     expect(client.submitted[0]?.type).toBe(ActivateCommand.type);
+    expect(client.submitted[0]?.payload).toEqual({ blueprints: [11, 22] });
   });
 
   it('runtime.restart invokes optional onRestart callback', () => {
@@ -439,5 +466,169 @@ describe('intent router', () => {
     expect(() => {
       withoutCb.dispatch({ kind: 'runtime.restart' });
     }).not.toThrow();
+  });
+
+  it('queues build/activate/deactivate/cancel during pause, supports Ctrl+Z undo, and flushes on resume', () => {
+    const turretIdx = structureIndex('frontline_td:turret');
+    const latest = {
+      observer: 1,
+      channels: {
+        [StructuresChannel.id]: {
+          handles: new Float64Array([10, 11, 20]),
+          kind: new Uint16Array([turretIdx, turretIdx, turretIdx]),
+          x: new Uint16Array([2, 4, 6]),
+          y: new Uint16Array([2, 4, 6]),
+          faction: new Uint16Array([1, 1, 1]),
+          state: new Uint8Array([STATE_BLUEPRINT, STATE_WAITING, STATE_OPERATIONAL]),
+          progressBp: new Uint16Array([0, 0, 10000]),
+          hpBp: new Uint16Array([10000, 10000, 10000]),
+          paidCostBp: new Uint32Array([10000, 10000, 10000]),
+          flags: new Uint8Array([STRUCT_FLAG_REBUILD, 0, 0]),
+        },
+      },
+      layers: {},
+      events: [],
+      tick: 5,
+    } as unknown as Snapshot;
+    const client = fakeClient(latest);
+    const router = createIntentRouter({ client, db });
+
+    useRuntimeStore.getState().setStats({
+      tick: 5 as never,
+      speedIndex: 0,
+      paused: true,
+      tickRate: 0,
+      entityCount: 0,
+      systems: [],
+      probes: {},
+    });
+
+    usePausePlanStore.getState().addPlacement({
+      kindId: 'frontline_td:turret',
+      x: 10,
+      y: 10,
+      w: 1,
+      h: 1,
+      blueprint: true,
+      activate: true,
+      queuedAtTick: 5,
+    });
+    router.dispatch({ kind: 'build.rebuild_all' });
+    useSelectionStore.getState().setSelection(new Set([11]), false);
+    router.dispatch({ kind: 'selection.deactivate' });
+    // Undo removes the deactivate action while keeping rebuild_all and placement.
+    router.dispatch({ kind: 'pause.undo' });
+    expect(client.submitted).toHaveLength(0);
+
+    // Unpausing flushes Cancel -> Place -> Activate before togglePause runs.
+    const togglePauseSpy = vi.spyOn(client, 'togglePause');
+    router.dispatch({ kind: 'runtime.toggle_pause' });
+    expect(client.submitted.map((c) => c.type)).toEqual([PlaceCommand.type, ActivateCommand.type]);
+    expect(client.submitted[1]?.payload).toEqual({ blueprints: [10] });
+    expect(togglePauseSpy).toHaveBeenCalledTimes(1);
+
+    // Running selection.deactivate filters to own STATE_WAITING blueprints and submits immediately.
+    const latestWaiting = {
+      observer: 1,
+      channels: {
+        [StructuresChannel.id]: {
+          handles: new Float64Array([11]),
+          kind: new Uint16Array([turretIdx]),
+          x: new Uint16Array([4]),
+          y: new Uint16Array([4]),
+          faction: new Uint16Array([1]),
+          state: new Uint8Array([STATE_WAITING]),
+          progressBp: new Uint16Array([0]),
+          hpBp: new Uint16Array([10000]),
+          paidCostBp: new Uint32Array([10000]),
+        },
+      },
+      layers: {},
+      events: [],
+      tick: 6,
+    } as unknown as Snapshot;
+    const client2 = fakeClient(latestWaiting);
+    const router2 = createIntentRouter({ client: client2, db });
+    useRuntimeStore.getState().setStats({
+      tick: 6 as never,
+      speedIndex: 1,
+      paused: false,
+      tickRate: 20,
+      entityCount: 0,
+      systems: [],
+      probes: {},
+    });
+    router2.dispatch({ kind: 'selection.deactivate' });
+    expect(client2.submitted[0]?.type).toBe(DeactivateCommand.type);
+  });
+
+  it('flushes on runtime.set_speed, keeps cancelled rebuilds untouched, and prevents activate/draft stomps', () => {
+    const turretIdx = structureIndex('frontline_td:turret');
+    const latest = {
+      observer: 1,
+      channels: {
+        [StructuresChannel.id]: {
+          handles: new Float64Array([10, 11]),
+          kind: new Uint16Array([turretIdx, turretIdx]),
+          x: new Uint16Array([2, 6]),
+          y: new Uint16Array([2, 6]),
+          faction: new Uint16Array([1, 1]),
+          state: new Uint8Array([STATE_BLUEPRINT, STATE_BLUEPRINT]),
+          progressBp: new Uint16Array([0, 0]),
+          hpBp: new Uint16Array([10000, 10000]),
+          paidCostBp: new Uint32Array([10000, 10000]),
+          flags: new Uint8Array([STRUCT_FLAG_REBUILD, STRUCT_FLAG_REBUILD]),
+        },
+      },
+      layers: {},
+      events: [],
+      tick: 5,
+    } as unknown as Snapshot;
+    const client = fakeClient(latest);
+    const router = createIntentRouter({ client, db });
+    useRuntimeStore.getState().setStats({
+      tick: 5 as never,
+      speedIndex: 0,
+      paused: true,
+      tickRate: 0,
+      entityCount: 0,
+      systems: [],
+      probes: {},
+    });
+
+    // Cancel handle 10 while paused and queue a replacement draft on (2,2).
+    usePausePlanStore.getState().toggleCancel(10);
+    usePausePlanStore.getState().addPlacement({
+      kindId: 'frontline_td:turret',
+      x: 2,
+      y: 2,
+      w: 1,
+      h: 1,
+      blueprint: true,
+      activate: true,
+      queuedAtTick: 5,
+    });
+
+    // Rebuild All activates ONLY handle 11 (never un-cancels 10!).
+    router.dispatch({ kind: 'build.rebuild_all' });
+    expect(usePausePlanStore.getState().cancels).toEqual([10]);
+    expect(usePausePlanStore.getState().activates).toEqual([11]);
+
+    // Selecting both 10 & 11 and activating does NOT un-cancel 10 because a draft sits on (2,2).
+    useSelectionStore.getState().setSelection(new Set([10, 11]), false);
+    router.dispatch({ kind: 'selection.activate' });
+    expect(usePausePlanStore.getState().cancels).toEqual([10]);
+
+    // Toggling deactivate on 11 while paused undoes the pending activation cleanly.
+    useSelectionStore.getState().setSelection(new Set([11]), false);
+    router.dispatch({ kind: 'selection.deactivate' });
+    expect(usePausePlanStore.getState().activates).toEqual([]);
+    expect(usePausePlanStore.getState().deactivates).toEqual([]);
+
+    // Resuming via speed selector (runtime.set_speed) flushes Cancel -> Place atomically.
+    const speedSpy = vi.spyOn(client, 'setSpeedIndex');
+    router.dispatch({ kind: 'runtime.set_speed', index: 2 });
+    expect(client.submitted.map((c) => c.type)).toEqual([CancelCommand.type, PlaceCommand.type]);
+    expect(speedSpy).toHaveBeenCalledWith(2);
   });
 });

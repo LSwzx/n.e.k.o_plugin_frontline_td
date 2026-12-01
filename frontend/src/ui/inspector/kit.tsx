@@ -20,6 +20,7 @@ export interface InspectorActionContext {
   canDemolish: boolean;
   hasConfirm: boolean;
   onActivate: () => void;
+  onDeactivate?: () => void;
   onDemolish: () => void;
   onConfirmDemolish: () => void;
 }
@@ -31,14 +32,20 @@ export function hpValueText(hpBp: number, maxHp: number): string {
 export function InspectorActions({
   actions,
   showActivate,
+  showDeactivate = false,
   showDemolish,
 }: {
   actions: InspectorActionContext;
   showActivate: boolean;
+  showDeactivate?: boolean;
   showDemolish: boolean;
 }) {
   const { t } = useTranslation();
-  if (!actions.isPinned || (!showActivate && !showDemolish && !actions.hasConfirm)) {
+  const canDeactivateBtn = showDeactivate && actions.onDeactivate !== undefined;
+  if (
+    !actions.isPinned ||
+    (!showActivate && !canDeactivateBtn && !showDemolish && !actions.hasConfirm)
+  ) {
     return null;
   }
   return (
@@ -46,6 +53,11 @@ export function InspectorActions({
       {showActivate && (
         <ActionButton size="sm" variant="primary" kbd="G" onClick={actions.onActivate}>
           {t('inspector.activate_action')}
+        </ActionButton>
+      )}
+      {canDeactivateBtn && (
+        <ActionButton size="sm" variant="default" onClick={actions.onDeactivate}>
+          {t('inspector.deactivate_action')}
         </ActionButton>
       )}
       {actions.hasConfirm ? (

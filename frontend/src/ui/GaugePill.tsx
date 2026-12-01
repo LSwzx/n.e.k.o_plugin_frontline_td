@@ -5,7 +5,6 @@ import { useTranslation } from 'react-i18next';
 import { useIntentRouter } from '../client/intent';
 import { formatClock } from '../client/match-info';
 import { useRuntimeStore } from '../client/runtime-store';
-import type { SimClient } from '../client/sim-client';
 import { SPEED_STEPS } from '../protocol/index';
 import { ActionButton, cx, SegmentedTabs, TacticalPanel } from './kit/index';
 import styles from './GaugePill.module.css';
@@ -13,7 +12,7 @@ import styles from './GaugePill.module.css';
 const SPEED_OPTIONS = SPEED_STEPS.filter((n) => n > 0);
 const KBD_SPACE = 'Space';
 
-export function GaugePill({ client }: { client: SimClient }) {
+export function GaugePill() {
   const { t } = useTranslation();
   const router = useIntentRouter();
   const stats = useRuntimeStore((s) => s.stats);
@@ -52,7 +51,7 @@ export function GaugePill({ client }: { client: SimClient }) {
               label: t('dev.speed_value', { n: step }),
             }))}
             onChange={(val) => {
-              client.setSpeedIndex(Number(val));
+              router.dispatch({ kind: 'runtime.set_speed', index: Number(val) });
             }}
           />
         </div>

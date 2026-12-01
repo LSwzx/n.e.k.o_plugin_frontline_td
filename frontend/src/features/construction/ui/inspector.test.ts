@@ -22,27 +22,51 @@ import {
   ROAD_SEGMENT_TAGS,
   RoadWorksChannel,
   SalvageChannel,
+  STATE_BLUEPRINT,
   STATE_OPERATIONAL,
   STATE_SITE,
   STATE_WAITING,
+  STRUCT_FLAG_REBUILD,
   StructuresChannel,
+  WAITING_NO_VISION,
   type ConstructionSalvage,
   type ConstructionStructures,
   type RoadWorks,
 } from '../protocol';
-import {
-  constructionInspectorSubjects,
-  type HostileStructureView,
-  type OwnStructureView,
-  type RoadSegmentView,
-  type SalvageView,
+import type {
+  HostileStructureView,
+  OwnStructureView,
+  RoadSegmentView,
+  SalvageView,
 } from './inspector';
+
+vi.mock('zustand', async () => {
+  const { createStore } = await import('zustand/vanilla');
+  type Creator<T> = import('zustand/vanilla').StateCreator<T>;
+  const createImpl = <T>(createState: Creator<T>) => {
+    const api = createStore<T>()(createState);
+    const useBound = (selector?: (s: T) => unknown): unknown =>
+      selector !== undefined ? selector(api.getState()) : api.getState();
+    return Object.assign(useBound, api);
+  };
+  return {
+    create: (<T>(createState?: Creator<T>) =>
+      createState !== undefined
+        ? createImpl(createState)
+        : (fn: Creator<T>) => createImpl(fn)) as unknown,
+  };
+});
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string) => key,
   }),
 }));
+
+const { useRuntimeStore } = await import('../../../client/runtime-store');
+const { resetClientState } = await import('../../../client/session');
+const { usePausePlanStore } = await import('./pause-plan');
+const { constructionInspectorSubjects } = await import('./inspector');
 
 const db = loadContent();
 const map = db.maps.list[0];
@@ -347,6 +371,104 @@ describe('construction inspector subjects', () => {
     expect(ownHtml).toContain('inspector.waiting_locked');
     expect(ownHtml).not.toContain('reason.locked');
     expect(ownHtml).toContain(`${lockedBpView.maxHp}/${lockedBpView.maxHp}`);
+
+    // Bidirectional blueprint actions: waiting shows Deactivate (not Activate),
+    // while dormant rebuild blueprint shows Activate + rebuild_blueprint state tag.
+    const pinnedCtx = {
+      db,
+      actions: {
+        ...dummyCtx.actions,
+        isPinned: true,
+        onDeactivate: () => undefined,
+      },
+    };
+    const waitingHtml = renderToStaticMarkup(
+      createElement(OwnStructViewComp, { view: lockedBpView, ctx: pinnedCtx }),
+    );
+    expect(waitingHtml).toContain('inspector.deactivate_action');
+    expect(waitingHtml).not.toContain('inspector.activate_action');
+
+    const rebuildSnap = makeSnapshot({
+      [StructuresChannel.id]: {
+        handles: Float64Array.from([200]),
+        kind: Uint16Array.from([DEPOT.index]),
+        x: Uint16Array.from([12]),
+        y: Uint16Array.from([12]),
+        faction: Uint16Array.from([OBSERVER]),
+        state: Uint8Array.from([STATE_BLUEPRINT]),
+        progressBp: Uint16Array.from([0]),
+        hpBp: Uint16Array.from([10000]),
+        paidCostBp: Uint32Array.from([10000]),
+        flags: Uint8Array.from([STRUCT_FLAG_REBUILD]),
+      },
+    });
+    const rebuildView = def('own_structure').resolve({
+      db,
+      map,
+      snapshot: rebuildSnap,
+      isHostile,
+      subject: { kind: 'own_structure', handle: 200 },
+      selected: new Set([200]),
+      inspection: null,
+    }) as OwnStructureView;
+    expect(rebuildView.isRebuild).toBe(true);
+    const rebuildHtml = renderToStaticMarkup(
+      createElement(OwnStructViewComp, { view: rebuildView, ctx: pinnedCtx }),
+    );
+    expect(rebuildHtml).toContain('state.rebuild_blueprint');
+    expect(rebuildHtml).toContain('inspector.activate_action');
+    expect(rebuildHtml).not.toContain('inspector.deactivate_action');
+
+    // Snapshot-backed waitingReason renders even when inspection is null (e.g. while paused),
+    // and queued PausePlanStore state immediately updates tags & action buttons.
+    resetClientState();
+    useRuntimeStore.getState().setStats({
+      tick: toTick(10),
+      speedIndex: 0,
+      paused: true,
+      tickRate: 0,
+      entityCount: 0,
+      systems: [],
+      probes: {},
+    });
+    const waitingSnap = makeSnapshot({
+      [StructuresChannel.id]: {
+        handles: Float64Array.from([201]),
+        kind: Uint16Array.from([DEPOT.index]),
+        x: Uint16Array.from([14]),
+        y: Uint16Array.from([14]),
+        faction: Uint16Array.from([OBSERVER]),
+        state: Uint8Array.from([STATE_WAITING]),
+        progressBp: Uint16Array.from([0]),
+        hpBp: Uint16Array.from([10000]),
+        paidCostBp: Uint32Array.from([10000]),
+        waitingReason: Uint8Array.from([WAITING_NO_VISION]),
+      },
+    });
+    const pausedWaitingView = def('own_structure').resolve({
+      db,
+      map,
+      snapshot: waitingSnap,
+      isHostile,
+      subject: { kind: 'own_structure', handle: 201 },
+      selected: new Set([201]),
+      inspection: null,
+    }) as OwnStructureView;
+    expect(pausedWaitingView.waitingReason).toBe('no_vision');
+    expect(
+      renderToStaticMarkup(
+        createElement(OwnStructViewComp, { view: pausedWaitingView, ctx: pinnedCtx }),
+      ),
+    ).toContain('reason.no_vision');
+
+    usePausePlanStore.getState().queueDeactivates([201]);
+    const queuedDeactivateHtml = renderToStaticMarkup(
+      createElement(OwnStructViewComp, { view: pausedWaitingView, ctx: pinnedCtx }),
+    );
+    expect(queuedDeactivateHtml).toContain('inspector.queued_deactivate');
+    expect(queuedDeactivateHtml).toContain('inspector.activate_action');
+    expect(queuedDeactivateHtml).not.toContain('inspector.deactivate_action');
+    resetClientState();
 
     const hostileView = def('hostile_structure').resolve({
       db,

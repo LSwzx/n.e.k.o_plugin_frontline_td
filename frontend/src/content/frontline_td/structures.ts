@@ -68,7 +68,7 @@ export const structures = [
   },
   {
     id: contentId('frontline_td:supply_depot'),
-    vision: 8,
+    vision: 10,
     footprint: { w: 2, h: 2 },
     visual: { height: 1.0, silhouette: 'twin_depot', glyph: 'supply_cross' },
     hp: 300,

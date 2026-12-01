@@ -10,7 +10,7 @@ import { SalvageRate } from '../protocol';
 import { Blueprint, Structure } from './components';
 import type { ConstructionEnv } from './env';
 import { setFootprintBlocked } from './env';
-import { removeBlueprint, siteRefund, spawnSalvage, spawnStructure } from './spawn';
+import { removeBlueprint, siteRefund, spawnRuin, spawnSalvage, spawnStructure } from './spawn';
 
 // Start a site's build for a blueprint: move its reservation to
 // occupancy, spawn the site entity, despawn the blueprint.
@@ -50,7 +50,8 @@ export function finishDemolition(
   const pos = ctx.read(Position);
   const kind = db.structures.byIndex(st.kind[id] ?? 0);
   if (kind !== undefined) {
-    setFootprintBlocked(env, kind, st.x[id] ?? 0, st.y[id] ?? 0, false);
+    const sx = st.x[id] ?? 0;
+    const sy = st.y[id] ?? 0;
     const paidCostBp = st.paidCostBp[id] ?? 10000;
     const salvageBp = kind.build?.salvageBp ?? 0;
     const refunds = (kind.build?.cost ?? [])
@@ -65,6 +66,13 @@ export function finishDemolition(
       })
       .filter((r) => r.milli > 0);
     spawnSalvage(ctx, (fac.id[id] ?? 0) as FactionId, pos.x[id] ?? 0, pos.y[id] ?? 0, refunds);
+    // Capture points never vanish from the map: demolishing a buildable
+    // capture structure collapses it back into a neutral blocking ruin.
+    if (kind.capture !== undefined) {
+      spawnRuin(env, ctx, kind, sx, sy);
+    } else {
+      setFootprintBlocked(env, kind, sx, sy, false);
+    }
   }
   ctx.despawn(handle);
 }
@@ -82,7 +90,8 @@ export function cancelSite(
   const pos = ctx.read(Position);
   const kind = db.structures.byIndex(st.kind[id] ?? 0);
   if (kind !== undefined) {
-    setFootprintBlocked(env, kind, st.x[id] ?? 0, st.y[id] ?? 0, false);
+    const sx = st.x[id] ?? 0;
+    const sy = st.y[id] ?? 0;
     spawnSalvage(
       ctx,
       (fac.id[id] ?? 0) as FactionId,
@@ -90,6 +99,11 @@ export function cancelSite(
       pos.y[id] ?? 0,
       siteRefund(ctx, id),
     );
+    if (kind.capture !== undefined) {
+      spawnRuin(env, ctx, kind, sx, sy);
+    } else {
+      setFootprintBlocked(env, kind, sx, sy, false);
+    }
   }
   ctx.despawn(handle);
 }

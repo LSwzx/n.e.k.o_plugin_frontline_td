@@ -113,6 +113,8 @@ interface ResolvedCapture {
   radiusSq: number;
   ticks: number;
   rebuildTicks: number;
+  rebuildStartHpBp: number;
+  rebuildCostBp: number;
 }
 
 // Composite structure schema: construction base fields + logistics
@@ -346,17 +348,26 @@ export function resolveStructures(
       vision: entry.vision ?? DEFAULT_STRUCTURE_VISION_CELLS,
       ...(entry.visionLandmark === true ? { visionLandmark: true } : {}),
       ...(entry.capture !== undefined
-        ? {
-            capture: {
-              radius: entry.capture.radius,
-              radiusSq: entry.capture.radius * entry.capture.radius,
-              ticks: Math.max(1, Math.round(entry.capture.seconds * TICKS_PER_SECOND)),
-              rebuildTicks: Math.max(
-                1,
-                Math.round(entry.capture.rebuildSeconds * TICKS_PER_SECOND),
-              ),
-            },
-          }
+        ? (() => {
+            if ((entry.capture.rebuildCostBp ?? 0) > 0 && entry.build === undefined) {
+              throw new Error(
+                `structure '${entry.id}' sets capture.rebuildCostBp > 0 without a build profile`,
+              );
+            }
+            return {
+              capture: {
+                radius: entry.capture.radius,
+                radiusSq: entry.capture.radius * entry.capture.radius,
+                ticks: Math.max(1, Math.round(entry.capture.seconds * TICKS_PER_SECOND)),
+                rebuildTicks: Math.max(
+                  1,
+                  Math.round(entry.capture.rebuildSeconds * TICKS_PER_SECOND),
+                ),
+                rebuildStartHpBp: entry.capture.rebuildStartHpBp ?? 5000,
+                rebuildCostBp: entry.capture.rebuildCostBp ?? 0,
+              },
+            };
+          })()
         : {}),
       ...(node !== undefined
         ? {
