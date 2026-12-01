@@ -29,9 +29,10 @@ const FLOWER_COLORS = ['#f4f2e8', '#ffd94d', '#e8ecf4', '#d7e8ff'] as const;
 // many instances actually get written, so dense fields don't truncate
 // partway through the scan order.
 const MAX_MEADOW_PROPS = 64000;
-// Explored-but-not-visible cells dim props to roughly match the fog film;
-// unexplored cells hide them entirely (state 0/1/2 mirrors the fog texture).
-const EXPLORED_DIM = 0.45;
+// Unexplored cells hide props entirely; explored cells keep full CPU color
+// so `ftdFogApply` dims them uniformly with the terrain without double-darkening.
+const GRASS_EMISSIVE_INTENSITY = 0.24;
+const GRASS_PALETTE_MIX = 1 / 3;
 // Meadow grass is culled by distance from the camera focus so dense
 // fields stay cheap; tactical landmarks (ore, stones, shrubs) stay visible everywhere.
 const MEADOW_VIEW_DIST = 85;
@@ -85,7 +86,6 @@ export function applyScatter(
       if (state === 0) {
         continue;
       }
-      const dim = state === 1 ? EXPLORED_DIM : 1;
       writer.setEuler(
         mesh,
         count,
@@ -99,7 +99,7 @@ export function applyScatter(
         scale,
         scale,
       );
-      const t = p.tint * dim;
+      const t = p.tint;
       if (kind === 'flower') {
         const ci = Math.floor((p.rotY / (Math.PI * 2)) * FLOWER_COLORS.length);
         scratchColor.set(FLOWER_COLORS[ci % FLOWER_COLORS.length] ?? '#ffffff');
@@ -373,7 +373,7 @@ export interface PropPalette {
 export function propPalette(theme: RenderVisual): PropPalette {
   return {
     stone: '#7d776e',
-    grass: `#${new THREE.Color(theme.terrain.rampHigh).multiplyScalar(1.08).getHexString()}`,
+    grass: `#${new THREE.Color(theme.terrain.rampLow).lerp(new THREE.Color(theme.terrain.rampHigh), GRASS_PALETTE_MIX).getHexString()}`,
     ore: '#f0a830',
     shrub: '#36642d',
   };
@@ -409,7 +409,7 @@ export function createGrassMaterial(
     // Slight self-illumination keeps the backlit side of thin blades
     // from reading as black spikes against the bright terrain.
     emissive: tint,
-    emissiveIntensity: 0.3,
+    emissiveIntensity: GRASS_EMISSIVE_INTENSITY,
   });
   mat.onBeforeCompile = (shader) => {
     // Seed with the render clock (not 0): recompiles create a fresh
@@ -457,7 +457,7 @@ export function createGrassMaterial(
       );
   };
   injectFog(mat, fog);
-  mat.customProgramCacheKey = () => 'meadow-grass-fog-v2';
+  mat.customProgramCacheKey = () => 'meadow-grass-fog-v4';
   return mat;
 }
 

@@ -37,6 +37,7 @@ import {
   createRockGeometry,
   createShrubGeometry,
 } from './scatter-geometries';
+import { HEIGHT_RAMP_LEVELS } from './themed-material';
 import { readChannel, readLayer } from '../../../core/index';
 
 const ATTACH_MATERIAL = 'material';
@@ -86,26 +87,16 @@ export function ScatterLayer({ ctx }: SceneLayerProps) {
   const watchedRef = useRef<readonly unknown[]>([]);
   const grassTimeRef = useRef<{ value: number } | null>(null);
 
-  // Terrain-matched grass tint: same height ramp the terrain shader uses.
-  const meadowTint = useMemo((): MeadowTint | null => {
-    let lo = Infinity;
-    let hi = -Infinity;
-    for (let i = 0; i < heights.length; i++) {
-      const h = heights[i] ?? 0;
-      if (h < lo) {
-        lo = h;
-      }
-      if (h > hi) {
-        hi = h;
-      }
-    }
-    return {
+  // Terrain-matched grass tint: locked to TerrainMesh's fixed multi-level elevation ramp.
+  const meadowTint = useMemo(
+    (): MeadowTint => ({
       rampLow: new THREE.Color(theme.terrain.rampLow),
       rampHigh: new THREE.Color(theme.terrain.rampHigh),
-      hMin: lo,
-      hMax: hi,
-    };
-  }, [heights, theme.terrain.rampLow, theme.terrain.rampHigh]);
+      hMin: 0,
+      hMax: HEIGHT_RAMP_LEVELS,
+    }),
+    [theme.terrain.rampLow, theme.terrain.rampHigh],
+  );
 
   const palette = useMemo(() => propPalette(theme), [theme]);
   const scatterTransition = useMemo(() => createScatterTransitionUniforms(), []);

@@ -11,7 +11,11 @@ import {
   type PropKind,
 } from './scatter-assets';
 import { VISUAL } from '../../../render/theme/index';
-import { createOreClusterGeometry, createShrubGeometry } from './scatter-geometries';
+import {
+  createGrassGeometry,
+  createOreClusterGeometry,
+  createShrubGeometry,
+} from './scatter-geometries';
 
 const db = loadContent();
 
@@ -143,8 +147,69 @@ describe('computeProps & applyScatter across surfaces', () => {
     );
     expect(oreMesh.count).toBe(0);
 
+    // Explored gray-fog cells retain full CPU instance tint (fog dimming runs in GLSL)
+    vision[1] = 2;
+    applyScatter(
+      group,
+      props,
+      occupied,
+      vision,
+      heights,
+      2,
+      1,
+      new InstanceWriter(),
+      new THREE.Color(),
+      1,
+      null,
+      0,
+      0,
+    );
+    const visColor = new THREE.Color();
+    const seenColor = new THREE.Color();
+    oreMesh.getColorAt(0, visColor);
+
+    vision[1] = 1;
+    applyScatter(
+      group,
+      props,
+      occupied,
+      vision,
+      heights,
+      2,
+      1,
+      new InstanceWriter(),
+      new THREE.Color(),
+      1,
+      null,
+      0,
+      0,
+    );
+    expect(oreMesh.count).toBe(expectedCell1OreCount);
+    oreMesh.getColorAt(0, seenColor);
+    expect(seenColor.r).toBeCloseTo(visColor.r, 5);
+    expect(seenColor.g).toBeCloseTo(visColor.g, 5);
+    expect(seenColor.b).toBeCloseTo(visColor.b, 5);
+
     geo.dispose();
     mat.dispose();
+  });
+
+  it('builds grass clumps with unit normals and a dark-root to light-tip gradient', () => {
+    const grassGeo = createGrassGeometry();
+    const normAttr = grassGeo.getAttribute('normal');
+    const colAttr = grassGeo.getAttribute('color');
+    expect(normAttr.count).toBeGreaterThan(0);
+    let minC = Infinity;
+    let maxC = -Infinity;
+    for (let i = 0; i < normAttr.count; i++) {
+      const len = Math.hypot(normAttr.getX(i), normAttr.getY(i), normAttr.getZ(i));
+      expect(len).toBeCloseTo(1, 5);
+      minC = Math.min(minC, colAttr.getX(i));
+      maxC = Math.max(maxC, colAttr.getX(i));
+    }
+    expect(minC).toBeCloseTo(0.4, 4);
+    expect(maxC).toBeGreaterThan(1);
+    grassGeo.dispose();
   });
 
   it('builds sculpted ore cluster and shrub geometries with crystal/rock vertex colors under robot height', () => {

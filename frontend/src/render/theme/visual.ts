@@ -172,9 +172,9 @@ export const VISUAL: RenderVisual = {
     shadow: true,
   },
   terrain: {
-    // Meadow ramp: valley green → sunlit grass, warm dirt on cliffs.
-    rampLow: '#4f7c3e',
-    rampHigh: '#9cbf74',
+    // Meadow ramp: sunlit spring valley green → warm plateau grass, dirt on cliffs.
+    rampLow: '#6b9652',
+    rampHigh: '#9ec076',
     cliffColor: '#a99e88',
     cliffStart: 0.55,
     cliffEnd: 0.82,

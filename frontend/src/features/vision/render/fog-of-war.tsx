@@ -19,7 +19,7 @@ import { markBuilt, useGpuResource } from '../../../render/use-gpu-resource';
 import { VISION_STATE_LAYER_ID } from '../protocol';
 
 const STATE_ALPHA = [Math.round(0.85 * 255), Math.round(0.45 * 255), 0] as const;
-const TACTICAL_FOG_COLOR = new THREE.Color('#333c3a');
+const TACTICAL_FOG_COLOR = new THREE.Color('#141918');
 const spectateFogColor = new THREE.Color();
 
 // Texture uploads live in a module-scope helper: the react-compiler lint

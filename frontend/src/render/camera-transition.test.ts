@@ -132,5 +132,9 @@ describe('fog extra-distance compensation', () => {
     expect(fog.uFtdFogExtraDist.value).toBe(0);
     expect(GLSL_FOG).toContain('uniform float uFtdFogExtraDist;');
     expect(GLSL_FOG).toContain('float effDist = max(0.0, vDist - uFtdFogExtraDist);');
+    expect(GLSL_FOG).toContain('float fogSeen = smoothstep(');
+    expect(GLSL_FOG).toContain('float fogUnexp = smoothstep(');
+    expect(GLSL_FOG).toContain('float outDist = length(max(vec2(0.0) - worldXZ');
+    expect(GLSL_FOG).toContain('vec3 unexpTarget = mix(color, unexpCol, unexpAlpha);');
   });
 });
