@@ -219,6 +219,40 @@ describe('installKeyboard', () => {
     expect(listeners.size).toBe(0);
   });
 
+  it('tracks shift key changes across keydown, keyup, and blur when onShiftChange is provided', () => {
+    const listeners = new Map<string, EventListener>();
+    const target = {
+      addEventListener(type: string, listener: EventListener) {
+        listeners.set(type, listener);
+      },
+      removeEventListener(type: string) {
+        listeners.delete(type);
+      },
+    };
+    const shifts: boolean[] = [];
+    const uninstall = installKeyboard(
+      target,
+      () => 'build',
+      () => undefined,
+      (held) => shifts.push(held),
+    );
+    listeners.get('keydown')?.({
+      code: 'ShiftLeft',
+      shiftKey: true,
+      repeat: false,
+      target: null,
+      preventDefault: () => undefined,
+    } as unknown as Event);
+    listeners.get('keyup')?.({
+      code: 'ShiftLeft',
+      shiftKey: false,
+    } as unknown as Event);
+    listeners.get('blur')?.({} as Event);
+    expect(shifts).toEqual([true, false, false]);
+    uninstall();
+    expect(listeners.size).toBe(0);
+  });
+
   it('exports keybinding groups metadata for global and all primary modes', () => {
     const titleKeys = KEYBINDING_GROUPS.map((g) => g.titleKey);
     expect(titleKeys).toEqual([

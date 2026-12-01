@@ -15,17 +15,16 @@
   `ConstructionCompleted`（issuer 可见）、`StructuresChannel`（含 `paidCostBp`）/
   `SalvageChannel`/`RoadWorksChannel`、`CONSTRUCTION_INSPECTOR_ID` 与状态码。
 - `rules/index.ts`：`checkFootprint`/`checkRange`、`FOOTPRINT_CODES`/
-  `RANGE_CODES`、`PlacementView`/`makePlacementView`（幽灵预览与 eval 共用）、
-  `classifyCancelSelection`/`demolishRefund` 等纯规则。
+  `RANGE_CODES`、`makePlacementView`/`hasUnitsInFootprint`/
+  `evaluateFootprintCells`（幽灵预览与 eval 共用）、取消分类与退款规则。
 - `content.ts`：结构基础字段、`BUILD_CATEGORIES`、
   `STRUCTURE_SILHOUETTES`/`STRUCTURE_GLYPHS`。
-- `render/index.ts`：`constructionSceneLayers`（ADR 0062 场景层：Structures、
-  结构 HP、RoadWorks、道路段 HP、Ghost 含 `WeaponRange` 缩放、Exclusion）、
-  `renderStructureThumbnails`（BuildMenu 离线 3D 缩略图，由 `app/` 注入）。
-- `ui/index.tsx`：`createConstructionHudPanels`（ADR 0062：BuildMenu 按解锁过滤并
-  经 `BuildCost` 缩放需求、频道引用比对）、`constructionInspectorSubjects`、
-  `constructionCanvasIntents`（前置校验 `requiresUnlock`）、
-  `constructionMinimapMarks`/`subscribeGhostSync`（未解锁标 `'locked'`）。
+- `render/index.ts`：`constructionSceneLayers`（Structures 地基底座收窄至
+  逻辑占位内与蓝图同宽、结构 HP、RoadWorks、道路段 HP、Ghost 逐格红绿预览与
+  `WeaponRange`、Exclusion）、`renderStructureThumbnails`。
+- `ui/index.tsx`：`createConstructionHudPanels`（BuildMenu 解锁与 `BuildCost`）、
+  `constructionInspectorSubjects`、`constructionCanvasIntents`、
+  `constructionMinimapMarks`/`subscribeGhostSync`（含 Shift 蓝图与 `units_in_way`）。
 - 导出全表见 [exports.md](../../../../docs/generated/exports.md) 与
   [contracts.md](../../../../docs/generated/contracts.md)。
 
@@ -47,11 +46,10 @@
 - 蓝图放置只验占地并写预订，延后 `checkRange` 与重验 `requiresUnlock` 至激活排期；
   占格单位使直接放置拒绝 `units_in_way` 并使激活保持等待（`not_covered`/
   `not_connected`/`hostile_zone`/`occupied`/`reserved`/`units_in_way`/`terrain`/`locked`）。
-- 建造/拆除/道路段进度按毫工基准经 `BuildSpeed` 推进，建造受已交付材料封顶；
-  工地、道路段（`frontline_td:kind.road_segment`）与 `BuildMenu` 统一以基点比例
-  经 `BuildCost` 缩放材料需求，`StructuresChannel.paidCostBp` 同步实付比例给客户端；
-  拆除返还按 `paidCostBp` 还原实付额再经 `SalvageRate` 缩放并钳制不超过实付额
-  （免费占领重建 `paidCostBp = 0`，封堵折扣与免费重建套利，ADR 0067）。
+- 建造/拆除/道路段进度按毫工基准经 `BuildSpeed` 推进，建造受已交付材料封顶
+  并按进展经 `HealIntent` 从 `SITE_START_HP_BP` 线性增血（保留战损差值）；
+  工地、道路段与 `BuildMenu` 统一按 `BuildCost` 缩放需求并同步 `paidCostBp`；
+  拆除返还按实付上限经 `SalvageRate` 缩放（免费重建 `paidCostBp = 0`，ADR 0067）。
 - 取消工地按已交付量退款、拆除生成废料 export 槽；`salvage`/
   `frontline_td:construction.roadworks` 仅观察者己方可见，`structures` 经注入
   `VisibilityQuery` 过滤（ADR 0039）。

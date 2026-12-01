@@ -158,8 +158,11 @@
 | `DamageTaken` | stat def | Incoming damage multiplier in milli hp (hyperbolic diminishing returns, floor-quantized, min 0, max 2e9). |
 | `DiedPayload` | type | Emitted once per entity when its hp drops to 0; cleanup-phase readers (movement, construction) release per-entity resources before combat's own despawn runs. |
 | `FireRate` | stat def | Weapon fire rate in basis points (10000 = 1.0x; linear response, floor-quantized, min 0, max 1_000_000). |
+| `HealIntent` | intent def | Bounded proportional HP gain over [fromBp, toBp] (preserves prior combat damage). |
+| `HealPayload` | type | Heal/progress-hp gain intent emitted by construction and resolved in combat.heal. |
 | `MaxHealth` | stat def | Entity maximum health in milli hp (linear response, floor-quantized, min 1, max 2e9). |
 | `ShotPayload` | type | Instant shot tracer endpoints and entity handles. |
+| `SITE_START_HP_BP` | const | Fraction of max HP a construction site starts with before build progress heals the rest. |
 | `WeaponRange` | stat def | Effective weapon range in cells (logarithmic scaling, min 0.5, max 256). |
 | `WeaponShotCost` | stat def | Ammo/energy cost per shot in milli units (hyperbolic curve, floor-quantized, min 0, max 2e9). |
 
@@ -250,7 +253,9 @@
 | `checkFootprint` | function | One pass per check category so the reason precedence is the code order above, independent of which cell fails first. |
 | `checkRange` | function |  |
 | `classifyCancelSelection` | function | Classify selected handles into cancellable targets, operational buildings that require demolition confirmation, and aggregated demolition refunds. |
+| `evaluateFootprintCells` | function |  |
 | `FOOTPRINT_CODES` | const |  |
+| `hasUnitsInFootprint` | function |  |
 | `makePlacementView` | function |  |
 | `PlacementRule` | interface |  |
 | `PlacementView` | interface |  |

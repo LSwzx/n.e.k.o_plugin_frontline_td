@@ -14,6 +14,7 @@ import {
 } from '../../../core/index';
 import { SERVICE_LAYER_ID } from '../../logistics/protocol';
 import { TERRAIN_HEIGHT_LAYER_ID, TERRAIN_SURFACE_LAYER_ID } from '../../terrain/protocol';
+import { DenseUnitsChannel, type DenseUnits } from '../../units/protocol';
 import { computeGhostState, subscribeGhostSync } from './ghost-sync';
 
 const db = loadContent();
@@ -246,5 +247,92 @@ describe('computeGhostState & subscribeGhostSync', () => {
         { x: 20, y: 40, valid: true },
       )?.code,
     ).not.toBe('locked');
+  });
+
+  it('skips checkRange and units_in_way in blueprint (Shift) mode and reports units_in_way for direct sites', () => {
+    const denseUnits: DenseUnits = {
+      handles: Float64Array.from([1]),
+      x: Float32Array.from([19.5]),
+      y: Float32Array.from([39.5]),
+      kind: Uint16Array.from([0]),
+      faction: Uint16Array.from([OBSERVER]),
+      moving: Uint8Array.from([0]),
+      hpBp: Uint16Array.from([10000]),
+      energyBp: Uint16Array.from([10000]),
+    };
+    const service = new Uint8Array(map.grid.width * map.grid.height);
+    for (let dy = 0; dy < 2; dy++) {
+      for (let dx = 0; dx < 2; dx++) {
+        service[(39 + dy) * map.grid.width + (19 + dx)] = 1;
+      }
+    }
+    const coveredWithUnitSnap: Snapshot = {
+      ...snapshotWith({ [`${SERVICE_LAYER_ID}#${OBSERVER}`]: service }),
+      channels: { [DenseUnitsChannel.id]: denseUnits },
+    };
+
+    // Uncovered depot in normal mode -> 'not_connected'; with Shift blueprint -> 'ok'.
+    expect(
+      computeGhostState(
+        db,
+        map,
+        isHostile,
+        { kind: 'place', structureKindId: 'frontline_td:supply_depot' },
+        snapshotWith(),
+        { x: 20.5, y: 40.5, valid: true },
+        [],
+        false,
+      ),
+    ).toEqual({ x: 19, y: 39, code: 'not_connected' });
+    expect(
+      computeGhostState(
+        db,
+        map,
+        isHostile,
+        { kind: 'place', structureKindId: 'frontline_td:supply_depot' },
+        snapshotWith(),
+        { x: 20.5, y: 40.5, valid: true },
+        [],
+        true,
+      ),
+    ).toEqual({ x: 19, y: 39, code: 'ok' });
+
+    // Direct turret on occupied unit cell -> 'units_in_way'; blueprint -> 'ok'.
+    expect(
+      computeGhostState(
+        db,
+        map,
+        isHostile,
+        { kind: 'place', structureKindId: 'frontline_td:turret' },
+        coveredWithUnitSnap,
+        { x: 19.5, y: 39.5, valid: true },
+        [],
+        false,
+      ),
+    ).toEqual({ x: 19, y: 39, code: 'units_in_way' });
+    expect(
+      computeGhostState(
+        db,
+        map,
+        isHostile,
+        { kind: 'place', structureKindId: 'frontline_td:turret' },
+        coveredWithUnitSnap,
+        { x: 19.5, y: 39.5, valid: true },
+        [],
+        true,
+      ),
+    ).toEqual({ x: 19, y: 39, code: 'ok' });
+
+    // Live subscription re-evaluates when cursorState.setShift toggles.
+    const { client } = makeFakeClient(snapshotWith());
+    const unsub = subscribeGhostSync({ client, db, map, isHostile });
+    useInteractionStore.getState().enterPlace('frontline_td:turret');
+    cursorState.setGround({ x: 20.2, y: 40.2 });
+    expect(useInteractionStore.getState().ghost).toEqual({ x: 19, y: 39, code: 'not_covered' });
+    cursorState.setShift(true);
+    expect(useInteractionStore.getState().ghost).toEqual({ x: 19, y: 39, code: 'ok' });
+    cursorState.setShift(false);
+    expect(useInteractionStore.getState().ghost).toEqual({ x: 19, y: 39, code: 'not_covered' });
+    unsub();
   });
 });

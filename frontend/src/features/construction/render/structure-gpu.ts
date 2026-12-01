@@ -428,17 +428,11 @@ export function rebuildStructuresFull(
       const full = structureKindHeight(db, kindIndex);
       const progress = (channel.progressBp[i] ?? 0) / 10000;
 
+      const bpW = Math.max(0.5, w + padMargin * 2);
+      const bpH = Math.max(0.5, h + padMargin * 2);
+
       if (state === STATE_BLUEPRINT) {
-        writer.set(
-          bpMesh,
-          bpCount,
-          cx,
-          groundY + (full * 0.5) / 2,
-          cy,
-          w * 0.9,
-          full * 0.5,
-          h * 0.9,
-        );
+        writer.set(bpMesh, bpCount, cx, groundY + (full * 0.5) / 2, cy, bpW, full * 0.5, bpH);
         color.set(factionColorHex(faction, localFaction));
         bpMesh.setColorAt(bpCount, color);
         bpCount += 1;
@@ -446,16 +440,7 @@ export function rebuildStructuresFull(
       }
 
       if (state === STATE_WAITING) {
-        writer.set(
-          waitMesh,
-          waitCount,
-          cx,
-          groundY + (full * 0.5) / 2,
-          cy,
-          w * 0.9,
-          full * 0.5,
-          h * 0.9,
-        );
+        writer.set(waitMesh, waitCount, cx, groundY + (full * 0.5) / 2, cy, bpW, full * 0.5, bpH);
         color.set(factionColorHex(faction, localFaction));
         color.lerp(AMBER_COLOR, 0.55);
         waitMesh.setColorAt(waitCount, color);
@@ -499,18 +484,9 @@ export function rebuildStructuresFull(
       }
 
       // Foundation pad under built structures (field): graphite slab
-      // slightly larger than the footprint, sunk into the terrain.
+      // fitted inside the footprint, sunk slightly into the terrain.
       if (padMesh !== null && state !== STATE_RUIN) {
-        writer.set(
-          padMesh,
-          padCount,
-          cx,
-          groundY - 0.04 + padHeight / 2,
-          cy,
-          w + padMargin * 2,
-          padHeight,
-          h + padMargin * 2,
-        );
+        writer.set(padMesh, padCount, cx, groundY - 0.04 + padHeight / 2, cy, bpW, padHeight, bpH);
         padCount += 1;
       }
 

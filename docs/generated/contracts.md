@@ -56,7 +56,7 @@
 |---|---|---|---|---|---|
 | `frontline_td:construction.tick_state` | command | 1 | 0 | — | — |
 | `frontline_td:construction.free_dead` | cleanup | 1 | 0 | `frontline_td:combat.died` | — |
-| `frontline_td:construction.progress` | construction | 1 | 0 | — | `frontline_td:construction.completed` |
+| `frontline_td:construction.progress` | construction | 1 | 0 | — | `frontline_td:combat.heal`、`frontline_td:construction.completed` |
 | `frontline_td:construction.activate` | construction | 20 | 0 | — | — |
 | `frontline_td:construction.salvage_gc` | construction | 20 | 0 | — | — |
 | `frontline_td:construction.capture_rebuild` | construction | 1 | 0 | `frontline_td:capture.completed` | — |
@@ -93,6 +93,7 @@
 | `frontline_td:combat.fire` | combat_intent | 1 | 0 | — | `frontline_td:combat.damage`、`frontline_td:combat.shot`、`frontline_td:logistics.consume` |
 | `frontline_td:combat.resolve` | resolve | 1 | 0 | `frontline_td:combat.damage` | `frontline_td:combat.died` |
 | `frontline_td:combat.despawn` | cleanup | 1 | 0 | `frontline_td:combat.died` | — |
+| `frontline_td:combat.heal` | capture_fog | 1 | 0 | `frontline_td:combat.heal` | — |
 
 - 检查器：`frontline_td:combat`
 
@@ -216,6 +217,7 @@
 | `frontline_td:capture.completed` | event | all |
 | `frontline_td:combat.damage` | intent | — |
 | `frontline_td:combat.died` | event | all |
+| `frontline_td:combat.heal` | intent | — |
 | `frontline_td:combat.shot` | event | all |
 | `frontline_td:construction.activate` | command | — |
 | `frontline_td:construction.cancel` | command | — |

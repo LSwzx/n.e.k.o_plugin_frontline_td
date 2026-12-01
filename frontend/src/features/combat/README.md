@@ -12,8 +12,8 @@
 - `protocol.ts`：六项 `StatDef`——`FireRate`（`linear`）、
   `AttackDamage`（`linear`）、`DamageTaken`（`hyperbolic`）、
   `WeaponShotCost`（`hyperbolic`）、`WeaponRange`（`log`）、
-  `MaxHealth`（`linear`）（ADR 0067）；`DamageIntent`（本模块回读）、
-  `CombatShot`/`CombatDied` 事件（`all` 可见）、检查器契约类型。
+  `MaxHealth`（`linear`）（ADR 0067）；`DamageIntent`/`HealIntent`（`SITE_START_HP_BP`，
+  本模块回读）、`CombatShot`/`CombatDied` 事件（`all` 可见）、检查器契约类型。
 - `content.ts`：`weaponSchema`（range/damage/cooldown/可选 `cost`，
   loader 换成索引与 milli/tick）。
 - `render/`：`combatSceneLayers`（`BeamsLayer`：弹道瞬时线，
@@ -48,7 +48,8 @@
   观察者视野外时才隐藏弹道（ADR 0039）。
 - 伤害按（目标 id，意图顺序）结算，在 `combat.resolve` 对受击目标
   应用 `DamageTaken` 双曲曲线后进入 `applyDamage`；hp 首次 ≤0 发一次
-  `CombatDied`。
+  `CombatDied`。工地按 `SITE_START_HP_BP` 起血，`combat.heal` 在 `capture_fog`
+  按 `HealIntent` 增量回血并保留战损差值、绝不复活死亡实体。
 - `CombatDied` 在 cleanup 阶段先被 `movement.release_dead` 与
   `construction.free_dead` 读取，本模块 despawn 最后运行（顺序
   由模块注册决定）。

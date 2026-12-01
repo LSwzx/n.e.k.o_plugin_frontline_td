@@ -14,6 +14,7 @@ import {
   centeredFootprint,
   checkFootprint,
   checkRange,
+  hasUnitsInFootprint,
   makePlacementView,
   type PlacementRule,
 } from '../rules/index';
@@ -37,6 +38,7 @@ export function computeGhostState(
   snapshot: Snapshot | null,
   ground: Readonly<GroundCursor>,
   pending: readonly { x: number; y: number; w: number; h: number }[] = [],
+  blueprint = false,
 ): GhostState | null {
   if (tool.kind !== 'place' || snapshot === null || !ground.valid) {
     return null;
@@ -65,7 +67,19 @@ export function computeGhostState(
     requiresDeposit: kind.requiresDeposit ?? -1,
   };
   const fc = checkFootprint(rule, tx, ty, view);
-  const code = fc === 'ok' ? checkRange(rule, tx, ty, view) : fc;
+  if (fc !== 'ok') {
+    return { x: tx, y: ty, code: fc };
+  }
+  if (blueprint) {
+    return { x: tx, y: ty, code: 'ok' };
+  }
+  const rc = checkRange(rule, tx, ty, view);
+  if (rc !== 'ok') {
+    return { x: tx, y: ty, code: rc };
+  }
+  const code = hasUnitsInFootprint(snapshot, tx, ty, kind.footprint.w, kind.footprint.h)
+    ? 'units_in_way'
+    : 'ok';
   return { x: tx, y: ty, code };
 }
 
@@ -94,6 +108,7 @@ export function subscribeGhostSync({
       latest,
       cursorState.ground(),
       usePendingPlacementStore.getState().items,
+      cursorState.shift(),
     );
     if (!sameGhost(interaction.ghost, next)) {
       interaction.setGhost(next);

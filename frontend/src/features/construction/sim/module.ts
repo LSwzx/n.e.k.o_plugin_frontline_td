@@ -12,6 +12,7 @@ import { CombatDied } from '../../combat/protocol';
 import { CARGO_SLOTS, CargoStore, sget } from '../../logistics/sim/index';
 import type { TerrainApi } from '../../terrain/sim/index';
 import type { FactionStart } from '../../units/sim/index';
+import { HealIntent, SITE_START_HP_BP } from '../../combat/protocol';
 import { BuildCost, BuildSpeed, ConstructionCompleted, SalvageRate } from '../protocol';
 import {
   Blueprint,
@@ -135,10 +136,11 @@ export function createConstructionModule(
       builder.system({
         id: 'frontline_td:construction.progress',
         phase: 'construction',
-        emits: [ConstructionCompleted],
+        emits: [ConstructionCompleted, HealIntent],
         run(ctx) {
           const cons = ctx.write(env.constructionW);
           const consR = ctx.read(Construction);
+          const remainBp = 10000 - SITE_START_HP_BP;
           for (const id of ctx.query([Construction, Structure])) {
             const total = consR.total[id] ?? MILLI;
             const handle = ctx.handleOf(id as EntityId);
@@ -147,9 +149,22 @@ export function createConstructionModule(
             }
             const stepWork = ctx.stat(BuildSpeed, id as EntityId, MILLI);
             if ((consR.mode[id] ?? 0) === MODE_BUILD) {
+              const prev = consR.progress[id] ?? 0;
               const allowed = deliveredAllowed(ctx, id, total);
-              const next = Math.min((consR.progress[id] ?? 0) + stepWork, allowed);
+              const next = Math.min(prev + stepWork, allowed);
               cons.progress[id] = next;
+              if (next > prev && total > 0 && remainBp > 0) {
+                const totalBig = BigInt(total);
+                const remainBig = BigInt(remainBp);
+                const fromBp = SITE_START_HP_BP + Number((remainBig * BigInt(prev)) / totalBig);
+                const toBp =
+                  next >= total
+                    ? 10000
+                    : SITE_START_HP_BP + Number((remainBig * BigInt(next)) / totalBig);
+                if (toBp > fromBp) {
+                  ctx.emit(HealIntent, { target: Number(handle), fromBp, toBp });
+                }
+              }
               if (next >= total) {
                 ctx.removeComponent(env.ucW, handle);
                 ctx.removeComponent(env.constructionW, handle);

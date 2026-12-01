@@ -18,6 +18,7 @@ import {
   centeredFootprint,
   checkFootprint,
   checkRange,
+  hasUnitsInFootprint,
   makePlacementView,
   type PlacementRule,
 } from '../rules/index';
@@ -92,6 +93,13 @@ const buildPlace = defineCanvasIntentHandler({
         };
         const fc = checkFootprint(rule, x, y, view);
         let code: string = fc === 'ok' && !intent.blueprint ? checkRange(rule, x, y, view) : fc;
+        if (
+          code === 'ok' &&
+          !intent.blueprint &&
+          hasUnitsInFootprint(latest, x, y, resolved.footprint.w, resolved.footprint.h)
+        ) {
+          code = 'units_in_way';
+        }
         if (
           code === 'ok' &&
           !intent.blueprint &&

@@ -15,11 +15,12 @@ import {
   CombatShot,
   DamageIntent,
   DamageTaken,
+  HealIntent,
   MaxHealth,
   WeaponRange,
   WeaponShotCost,
 } from '../protocol';
-import type { CombatInspection, DamagePayload } from '../protocol';
+import type { CombatInspection, DamagePayload, HealPayload } from '../protocol';
 import { FREE_COST_CARGO, FireRate, Health, Targetable, Weapon } from './components';
 
 // Uniform bucket-grid cell size for target lookups (cells).
@@ -494,6 +495,47 @@ export function createCombatModule(): CombatModule {
           for (const p of ctx.read(CombatDied)) {
             if (ctx.isValid(p.handle as EntityHandle)) {
               ctx.despawn(p.handle as EntityHandle);
+            }
+          }
+        },
+      });
+
+      // Bounded progress-HP gain (runs in capture_fog, strictly after construction).
+      builder.system({
+        id: 'frontline_td:combat.heal',
+        phase: 'capture_fog',
+        reads: [HealIntent],
+        run(ctx) {
+          const intents = ctx.read(HealIntent);
+          if (intents.length === 0) {
+            return;
+          }
+          syncMaxHealth(ctx);
+          const ordered = intents
+            .map((p, order) => ({ id: ctx.resolve(p.target as EntityHandle), p, order }))
+            .filter((e): e is { id: EntityId; p: HealPayload; order: number } => e.id !== null)
+            .sort((a, b) => a.id - b.id || a.order - b.order);
+          const hp = ctx.write(healthW);
+          const hpR = ctx.read(Health);
+          for (const e of ordered) {
+            if (!ctx.has(Health, e.id)) {
+              continue;
+            }
+            const before = hpR.hp[e.id] ?? 0;
+            const max = hpR.max[e.id] ?? 0;
+            if (before <= 0 || max <= 0 || before >= max) {
+              continue;
+            }
+            const fromBp = Math.max(0, Math.min(10000, Math.floor(e.p.fromBp)));
+            const toBp = Math.max(fromBp, Math.min(10000, Math.floor(e.p.toBp)));
+            if (toBp <= fromBp) {
+              continue;
+            }
+            const maxBig = BigInt(max);
+            const gain =
+              Number((maxBig * BigInt(toBp)) / 10000n) - Number((maxBig * BigInt(fromBp)) / 10000n);
+            if (gain > 0) {
+              hp.hp[e.id] = Math.min(max, before + gain);
             }
           }
         },

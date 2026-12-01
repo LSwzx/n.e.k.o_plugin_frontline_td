@@ -20,7 +20,8 @@ import {
   TERRAIN_HEIGHT_LAYER_ID,
   TERRAIN_SURFACE_LAYER_ID,
 } from '../../terrain/protocol';
-import { makePlacementView } from './placement-view';
+import { DenseUnitsChannel, type DenseUnits } from '../../units/protocol';
+import { evaluateFootprintCells, hasUnitsInFootprint, makePlacementView } from './placement-view';
 
 const db = loadContent();
 const mapOrUndef = db.maps.byId(proto01.id);
@@ -253,5 +254,82 @@ describe('hostile exclusion zones (M5)', () => {
       OBSERVER,
     );
     expect(clear.excluded(21, 41)).toBe(false);
+  });
+});
+
+describe('hasUnitsInFootprint & evaluateFootprintCells', () => {
+  it('detects units inside a footprint rect cleanly', () => {
+    const units: DenseUnits = {
+      handles: Float64Array.from([1]),
+      x: Float32Array.from([21.2]),
+      y: Float32Array.from([41.8]),
+      kind: Uint16Array.from([0]),
+      faction: Uint16Array.from([OBSERVER]),
+      moving: Uint8Array.from([0]),
+      hpBp: Uint16Array.from([10000]),
+      energyBp: Uint16Array.from([10000]),
+    };
+    const snap = snapshotWith({ channels: { [DenseUnitsChannel.id]: units } });
+    expect(hasUnitsInFootprint(snap, 20, 40, 2, 2)).toBe(true);
+    expect(hasUnitsInFootprint(snap, 20, 40, 1, 1)).toBe(false);
+    expect(hasUnitsInFootprint(null, 20, 40, 2, 2)).toBe(false);
+  });
+
+  it('marks only blocked or unit-occupied cells invalid while preserving valid sibling cells', () => {
+    const blocked = new Uint8Array(W * H);
+    blocked[40 * W + 21] = 1; // cell (1, 0) in 2x2 at (20, 40)
+    const units: DenseUnits = {
+      handles: Float64Array.from([1]),
+      x: Float32Array.from([20.5]),
+      y: Float32Array.from([41.5]), // cell (0, 1)
+      kind: Uint16Array.from([0]),
+      faction: Uint16Array.from([OBSERVER]),
+      moving: Uint8Array.from([0]),
+      hpBp: Uint16Array.from([10000]),
+      energyBp: Uint16Array.from([10000]),
+    };
+    const snap = snapshotWith({
+      layers: { [TERRAIN_BLOCKED_LAYER_ID]: blocked },
+      channels: { [DenseUnitsChannel.id]: units },
+    });
+    const view = makePlacementView(db, map, snap, OBSERVER);
+    const out = new Uint8Array(4);
+
+    // Direct mode: cell (1,0) blocked and cell (0,1) unit-occupied -> [1, 0, 0, 1].
+    const n1 = evaluateFootprintCells(
+      depotRule,
+      20,
+      40,
+      view,
+      snap,
+      { blueprint: false, unlocked: true, rangeOk: true },
+      out,
+    );
+    expect(n1).toBe(4);
+    expect([...out]).toEqual([1, 0, 0, 1]);
+
+    // Blueprint mode ignores units_in_way -> [1, 0, 1, 1].
+    evaluateFootprintCells(
+      depotRule,
+      20,
+      40,
+      view,
+      snap,
+      { blueprint: true, unlocked: true, rangeOk: false },
+      out,
+    );
+    expect([...out]).toEqual([1, 0, 1, 1]);
+
+    // Range failure or lock condemns all cells.
+    evaluateFootprintCells(
+      depotRule,
+      20,
+      40,
+      view,
+      snap,
+      { blueprint: false, unlocked: true, rangeOk: false },
+      out,
+    );
+    expect([...out]).toEqual([0, 0, 0, 0]);
   });
 });

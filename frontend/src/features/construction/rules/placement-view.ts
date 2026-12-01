@@ -9,7 +9,7 @@
 import { readChannel, readLayer } from '../../../core/index';
 import type { Snapshot } from '../../../core/index';
 import type { ContentDb, ResolvedMap } from '../../../content/index';
-import type { PlacementView } from './placement';
+import type { PlacementRule, PlacementView } from './placement';
 import { StructuresChannel, STATE_BLUEPRINT, STATE_OPERATIONAL, STATE_WAITING } from '../protocol';
 import { SERVICE_LAYER_ID } from '../../logistics/protocol';
 import {
@@ -17,6 +17,7 @@ import {
   TERRAIN_HEIGHT_LAYER_ID,
   TERRAIN_SURFACE_LAYER_ID,
 } from '../../terrain/protocol';
+import { DenseUnitsChannel } from '../../units/protocol';
 import { VisionMemoryChannel } from '../../vision/protocol';
 
 // Conservative edge-to-edge estimate between two footprints: centre
@@ -162,4 +163,109 @@ export function makePlacementView(
         return dx * dx + dy * dy <= e.r * e.r;
       }),
   };
+}
+
+export function hasUnitsInFootprint(
+  snapshot: Snapshot | null,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+): boolean {
+  if (snapshot === null) {
+    return false;
+  }
+  const units = readChannel(snapshot, DenseUnitsChannel);
+  if (units === null) {
+    return false;
+  }
+  const x1 = x + w;
+  const y1 = y + h;
+  for (let i = 0; i < units.handles.length; i++) {
+    const px = units.x[i] ?? 0;
+    const py = units.y[i] ?? 0;
+    if (px >= x && px < x1 && py >= y && py < y1) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function evaluateFootprintCells(
+  rule: PlacementRule,
+  x: number,
+  y: number,
+  view: PlacementView,
+  snapshot: Snapshot | null,
+  opts: { blueprint: boolean; unlocked: boolean; rangeOk: boolean },
+  out: Uint8Array,
+): number {
+  const count = Math.min(out.length, Math.max(0, rule.w) * Math.max(0, rule.h));
+  if (count === 0) {
+    return 0;
+  }
+  if (!opts.unlocked || (!opts.blueprint && !opts.rangeOk)) {
+    out.fill(0, 0, count);
+    return count;
+  }
+  if (rule.requiresDeposit >= 0) {
+    let depositFound = false;
+    for (let dy = 0; dy < rule.h && !depositFound; dy++) {
+      for (let dx = 0; dx < rule.w; dx++) {
+        if (view.depositAt(x + dx, y + dy) === rule.requiresDeposit) {
+          depositFound = true;
+          break;
+        }
+      }
+    }
+    if (!depositFound) {
+      out.fill(0, 0, count);
+      return count;
+    }
+  }
+  let anchorH = -1;
+  for (let dy = 0; dy < rule.h && anchorH < 0; dy++) {
+    for (let dx = 0; dx < rule.w; dx++) {
+      const cx = x + dx;
+      const cy = y + dy;
+      if (cx >= 0 && cy >= 0 && cx < view.width && cy < view.height) {
+        anchorH = view.heightAt(cx, cy);
+        break;
+      }
+    }
+  }
+  const units =
+    !opts.blueprint && snapshot !== null ? readChannel(snapshot, DenseUnitsChannel) : null;
+  let idx = 0;
+  for (let dy = 0; dy < rule.h; dy++) {
+    for (let dx = 0; dx < rule.w; dx++) {
+      if (idx >= count) {
+        return count;
+      }
+      const cx = x + dx;
+      const cy = y + dy;
+      let ok =
+        cx >= 0 &&
+        cy >= 0 &&
+        cx < view.width &&
+        cy < view.height &&
+        view.passable(cx, cy) &&
+        !view.isRamp(cx, cy) &&
+        view.heightAt(cx, cy) === anchorH &&
+        !view.blocked(cx, cy) &&
+        !view.reservedByOwn(cx, cy);
+      if (ok && units !== null) {
+        for (let i = 0; i < units.handles.length; i++) {
+          const px = units.x[i] ?? 0;
+          const py = units.y[i] ?? 0;
+          if (px >= cx && px < cx + 1 && py >= cy && py < cy + 1) {
+            ok = false;
+            break;
+          }
+        }
+      }
+      out[idx++] = ok ? 1 : 0;
+    }
+  }
+  return count;
 }
