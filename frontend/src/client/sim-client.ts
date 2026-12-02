@@ -149,6 +149,11 @@ export function createSimClient(workerOrFactory: WorkerLike | (() => WorkerLike)
         notify();
         return;
       }
+      if (message.kind === 'inspection') {
+        latestInspection = message.inspection;
+        notify();
+        return;
+      }
       if (message.kind === 'stats') {
         const stats =
           pinnedTick !== null

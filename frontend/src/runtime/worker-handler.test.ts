@@ -378,4 +378,79 @@ describe('createWorkerHandler', () => {
     expect(restarted?.channels[FactionModifiersChannel.id]).toMatchObject({ epoch: 1 });
     expect(restarted?.channels[FactionUnlocksChannel.id]).toEqual({ epoch: 1, unlocks: [] });
   });
+
+  it('posts immediate inspection updates when paused or after match ended', () => {
+    const entityHolder: { handle: EntityHandle | null } = { handle: null };
+    const inspectMod: SimModule = {
+      id: 'frontline_td:test.wh.inspect',
+      install(builder) {
+        builder.onStart((ctx) => {
+          entityHolder.handle = ctx.spawn([[Faction, { id: F1 }], [InWorld]]);
+        });
+      },
+    };
+    let endedFlag = false;
+    const posted: WorkerToMain[] = [];
+    let now = 0;
+    const handler = createWorkerHandler({
+      post: (message) => {
+        posted.push(message);
+      },
+      resolve: (): Resolved => {
+        const localQueue = createQueuedController(F1);
+        const config = baseConfig({
+          factions: [{ id: F1 }, { id: toFactionId(2) }],
+          controllers: [localQueue],
+        });
+        const modules = [layerModule(), inspectMod];
+        const sim = createSimulation(config, modules);
+        return { sim, localQueue, observer: F1, config, modules, ended: () => endedFlag };
+      },
+      now: () => now,
+    });
+
+    handler.onMessage({ kind: 'start', setup: setup() });
+    now += 0;
+    handler.pump();
+    now += 50;
+    handler.pump(); // tick 0 posted; firstSnapshotPosted = true
+
+    const target = entityHolder.handle;
+    expect(target).not.toBeNull();
+    if (target === null) {
+      return;
+    }
+
+    // Active Pause: pump() no longer steps, inspect must still post immediately.
+    handler.onMessage({ kind: 'set_speed', index: 0 });
+    now += 50;
+    handler.pump();
+    const beforePause = posted.filter((m) => m.kind === 'inspection').length;
+    handler.onMessage({ kind: 'inspect', handle: target });
+    const afterPause = posted.filter((m) => m.kind === 'inspection');
+    expect(afterPause).toHaveLength(beforePause + 1);
+    expect(afterPause[afterPause.length - 1]).toMatchObject({
+      kind: 'inspection',
+      inspection: { handle: target },
+    });
+
+    // Clearing inspection while paused clears immediately.
+    handler.onMessage({ kind: 'inspect', handle: null });
+    const afterClear = posted.filter((m) => m.kind === 'inspection');
+    expect(afterClear).toHaveLength(beforePause + 2);
+    expect(afterClear[afterClear.length - 1]).toEqual({ kind: 'inspection', inspection: null });
+
+    // Post-match ended: speed is running, ended() stops advance(), inspect still posts.
+    handler.onMessage({ kind: 'set_speed', index: 1 });
+    endedFlag = true;
+    now += 50;
+    handler.pump();
+    handler.onMessage({ kind: 'inspect', handle: target });
+    const afterEnded = posted.filter((m) => m.kind === 'inspection');
+    expect(afterEnded).toHaveLength(beforePause + 3);
+    expect(afterEnded[afterEnded.length - 1]).toMatchObject({
+      kind: 'inspection',
+      inspection: { handle: target },
+    });
+  });
 });

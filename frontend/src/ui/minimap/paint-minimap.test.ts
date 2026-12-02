@@ -89,4 +89,27 @@ describe('isMinimapAnimating', () => {
       }),
     ).toBe(false);
   });
+
+  it('suppresses mark animations while paused without affecting active moveMarker', () => {
+    expect(
+      isMinimapAnimating({
+        moveMarker: null,
+        nowMs: 1000,
+        snapshot: null,
+        isHostile,
+        marks: [markDef(true)],
+        paused: true,
+      }),
+    ).toBe(false);
+    expect(
+      isMinimapAnimating({
+        moveMarker: { x: 5, y: 5, at: 1000 },
+        nowMs: 1100,
+        snapshot: null,
+        isHostile,
+        marks: [markDef(true)],
+        paused: true,
+      }),
+    ).toBe(true);
+  });
 });

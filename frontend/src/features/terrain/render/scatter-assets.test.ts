@@ -2,9 +2,11 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { loadContent } from '../../../content/index';
 import { InstanceWriter } from '../../../render/instance-writer';
+import { createFogUniforms } from '../../../render/shaders';
 import {
   applyScatter,
   computeProps,
+  createGrassMaterial,
   createScatterTransitionUniforms,
   propPalette,
   SCATTER_MESH_PREFIX,
@@ -287,5 +289,29 @@ describe('computeProps & applyScatter across surfaces', () => {
     const lMaxScale = (cx: number, cy: number) =>
       Math.max(...lProps.ore.filter((p) => p.cell === cy * 4 + cx).map((p) => p.scale));
     expect(lMaxScale(1, 2)).toBeGreaterThan(lMaxScale(3, 2));
+  });
+});
+
+describe('createGrassMaterial uniform binding', () => {
+  it('binds shared uTime uniform directly inside onBeforeCompile without userData', () => {
+    const transition = createScatterTransitionUniforms();
+    const { material: mat, uTime } = createGrassMaterial(
+      '#7da85c',
+      createFogUniforms(),
+      transition,
+    );
+    const shader = {
+      uniforms: {} as Record<string, { value: unknown }>,
+      vertexShader: '#include <common>\n#include <begin_vertex>',
+      fragmentShader:
+        '#include <common>\n#include <emissivemap_fragment>\n#include <opaque_fragment>\n#include <fog_fragment>',
+    };
+    mat.onBeforeCompile(
+      shader as unknown as THREE.WebGLProgramParametersWithUniforms,
+      {} as THREE.WebGLRenderer,
+    );
+    expect(shader.uniforms['uTime']).toBe(uTime);
+    expect(mat.userData['uTime']).toBeUndefined();
+    mat.dispose();
   });
 });

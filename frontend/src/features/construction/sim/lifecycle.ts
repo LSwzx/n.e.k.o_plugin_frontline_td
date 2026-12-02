@@ -71,6 +71,7 @@ export function finishDemolition(
     if (kind.capture !== undefined) {
       spawnRuin(env, ctx, kind, sx, sy);
     } else {
+      env.pendingDespawn.add(id);
       setFootprintBlocked(env, kind, sx, sy, false);
     }
   }
@@ -102,6 +103,7 @@ export function cancelSite(
     if (kind.capture !== undefined) {
       spawnRuin(env, ctx, kind, sx, sy);
     } else {
+      env.pendingDespawn.add(id);
       setFootprintBlocked(env, kind, sx, sy, false);
     }
   }

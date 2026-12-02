@@ -39,6 +39,8 @@ function updateRoadWorksMeshes(
     segs.count = 0;
     return;
   }
+  const prevCells = cells.count;
+  const prevSegs = segs.count;
   let n = 0;
   for (let p = 0; p < works.projects.offsets.length - 1 && n < CAP; p++) {
     const from = works.projects.offsets[p] ?? 0;
@@ -53,7 +55,13 @@ function updateRoadWorksMeshes(
     }
   }
   cells.count = n;
-  cells.instanceMatrix.needsUpdate = true;
+  if (n > 0) {
+    cells.instanceMatrix.clearUpdateRanges();
+    cells.instanceMatrix.addUpdateRange(0, n * 16);
+    cells.instanceMatrix.needsUpdate = true;
+  } else if (prevCells > 0) {
+    cells.instanceMatrix.needsUpdate = false;
+  }
   let m = 0;
   for (let i = 0; i < works.segments.handles.length && m < CAP; i++) {
     const x = works.segments.x[i] ?? 0;
@@ -63,7 +71,13 @@ function updateRoadWorksMeshes(
     m += 1;
   }
   segs.count = m;
-  segs.instanceMatrix.needsUpdate = true;
+  if (m > 0) {
+    segs.instanceMatrix.clearUpdateRanges();
+    segs.instanceMatrix.addUpdateRange(0, m * 16);
+    segs.instanceMatrix.needsUpdate = true;
+  } else if (prevSegs > 0) {
+    segs.instanceMatrix.needsUpdate = false;
+  }
 }
 
 export function RoadWorksLayer({ ctx }: SceneLayerProps) {
@@ -71,6 +85,9 @@ export function RoadWorksLayer({ ctx }: SceneLayerProps) {
   const cellsRef = useRef<THREE.InstancedMesh>(null);
   const segsRef = useRef<THREE.InstancedMesh>(null);
   const writerRef = useRef(new InstanceWriter());
+  const lastWorksRef = useRef<RoadWorks | undefined>(undefined);
+  const lastHeightsRef = useRef<ArrayLike<number> | null>(null);
+  const hasBuiltRef = useRef(false);
   const cellsMat = useMemo(() => {
     const mat = new THREE.MeshBasicMaterial({
       color: PLANNED_COLOR,
@@ -95,6 +112,16 @@ export function RoadWorksLayer({ ctx }: SceneLayerProps) {
       return;
     }
     const works = readChannel(client.snapshots().latest, RoadWorksChannel) ?? undefined;
+    if (
+      hasBuiltRef.current &&
+      works === lastWorksRef.current &&
+      heights === lastHeightsRef.current
+    ) {
+      return;
+    }
+    hasBuiltRef.current = true;
+    lastWorksRef.current = works;
+    lastHeightsRef.current = heights;
     const { width, height } = map.grid;
     updateRoadWorksMeshes(cells, segs, works, width, height, heights, writerRef.current);
   });

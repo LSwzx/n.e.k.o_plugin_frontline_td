@@ -410,8 +410,16 @@ export function restoreState(i: SimInternals, raw: Serializable): void {
     envelope: pending.envelope,
   }));
 
-  for (const [id, data] of Object.entries(state.moduleStates)) {
-    i.moduleStates.get(id)?.load(data);
+  for (const id of Object.keys(state.moduleStates)) {
+    if (!i.moduleStates.has(id)) {
+      throw new Error(`restoreState: unknown module state ${id}`);
+    }
+  }
+  for (const [id, hooks] of i.moduleStates) {
+    const data = state.moduleStates[id];
+    if (data !== undefined) {
+      hooks.load(data);
+    }
   }
   // Reset layer-dirty flags after moduleStates.load() so mirroring saved
   // state into grid layers does not pollute changedLayers on the first

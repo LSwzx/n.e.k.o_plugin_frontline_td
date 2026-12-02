@@ -15,7 +15,7 @@
   6 列：handles、kind、x、y、faction、state——废墟 faction 记 0；
   不含 structures 通道的 progressBp/hpBp）。
 - `sim/index.ts`：`createVisionModule` 返回 `{ module, api: VisionApi }`
-  （`visible`/`visibleRect`/`explored`/`rememberedOccupied`，全知阵营恒真）；`VisionLayer` 为独立
+  （`visible`/`visibleRect`/`explored` 对全知阵营恒真；`rememberedOccupied` 仅查记忆表）；`VisionLayer` 为独立
   `defineGridLayer` 导出；`unitVisionParts`/`structureVisionParts`
   部件工厂（结构虽经 `structureParts` 带有 `Position`，
   `structureVisionParts` 仍直接将 `{ radius, x, y }` 烘入 `Vision`；

@@ -6,6 +6,7 @@ import { useInteractionStore } from '../../client/interaction-store';
 import { useIntentRouter } from '../../client/intent';
 import { canvasToMap } from '../../client/minimap-model';
 import { useSelectionStore } from '../../client/selection-store';
+import { useRuntimeStore } from '../../client/runtime-store';
 import type { SimClient } from '../../client/sim-client';
 import { useUiStore } from '../../client/ui-store';
 import type { ContentDb, ResolvedMap } from '../../content/index';
@@ -145,6 +146,7 @@ export function Minimap({
           snapshot,
           isHostile,
           marks,
+          paused: useRuntimeStore.getState().stats?.paused === true,
           captureMode: isCaptureMode(),
         })
       ) {
@@ -158,6 +160,17 @@ export function Minimap({
       }
       rafId = requestAnimationFrame(draw);
     };
+
+    let prevPaused = useRuntimeStore.getState().stats?.paused === true;
+    const unsubRuntime = useRuntimeStore.subscribe((state) => {
+      const nextPaused = state.stats?.paused === true;
+      if (nextPaused !== prevPaused) {
+        prevPaused = nextPaused;
+        if (!nextPaused) {
+          scheduleDraw();
+        }
+      }
+    });
 
     scheduleDraw();
     const unsubClient = client.subscribe(scheduleDraw);
@@ -175,6 +188,7 @@ export function Minimap({
       if (rafId !== 0) {
         cancelAnimationFrame(rafId);
       }
+      unsubRuntime();
       unsubClient();
       unsubCamera();
       unsubSelection();

@@ -459,4 +459,39 @@ describe('hasUnitsInFootprint & evaluateFootprintCells', () => {
     );
     expect([...out]).toEqual([0, 0, 0, 1]);
   });
+
+  it('treats freedHandles operational buildings as demolishingOwn when allowOwnDemolishing is true', () => {
+    const opChannel = structures({
+      kind: [DEPOT.index],
+      x: [20],
+      y: [40],
+      faction: [OBSERVER],
+      state: [STATE_OPERATIONAL],
+    });
+    const handle = opChannel.handles[0] ?? 0;
+    const vision = new Uint8Array(W * H).fill(2);
+    const blocked = new Uint8Array(W * H);
+    for (let dy = 0; dy < DEPOT.footprint.h; dy++) {
+      for (let dx = 0; dx < DEPOT.footprint.w; dx++) {
+        blocked[(40 + dy) * W + (20 + dx)] = 1;
+      }
+    }
+    const snap = snapshotWith({
+      channels: { [StructuresChannel.id]: opChannel },
+      layers: {
+        [TERRAIN_BLOCKED_LAYER_ID]: blocked,
+        [`${VISION_STATE_LAYER_ID}#${OBSERVER}`]: vision,
+      },
+    });
+    const bpView = makePlacementView(db, map, snap, OBSERVER, undefined, undefined, {
+      blueprint: true,
+      freedHandles: new Set([handle]),
+    });
+    const directView = makePlacementView(db, map, snap, OBSERVER, undefined, undefined, {
+      blueprint: false,
+      freedHandles: new Set([handle]),
+    });
+    expect(checkFootprint(depotRule, 20, 40, bpView)).toBe('ok');
+    expect(checkFootprint(depotRule, 20, 40, directView)).toBe('occupied');
+  });
 });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { CommandRejectedPayload, FactionId } from '../core/index';
-import { COMMAND_REJECTED, defineCommand, s, toTick } from '../core/index';
+import { COMMAND_REJECTED, defineCommand, defineSnapshotChannel, s, toTick } from '../core/index';
 import { createQueuedController } from './controllers';
 import { createSimulation } from './simulation';
 import type { Controller, SimModule } from './types';
@@ -112,5 +112,57 @@ describe('kernel commands', () => {
     expect(sim.commandLog().map((e) => e.tick)).toEqual([1]);
     // Observer sees the end-of-previous-tick snapshot each tick.
     expect(snapshotsSeen).toEqual([0, 0, 1]);
+  });
+
+  it('keeps controller decisions independent of external sim.snapshot() calls before step()', () => {
+    const TestVal = defineSnapshotChannel<{ value: number }>('frontline_td:test.ctrl_snap');
+    const makeChannelMod = () =>
+      moduleWith((builder) => {
+        let value = 0;
+        builder.snapshotChannel(TestVal, () => ({ value }));
+        builder.command(TestCmd, (_ctx, payload) => {
+          value = payload.n;
+        });
+        builder.state('frontline_td:test.ctrl_snap.state', {
+          save: () => value,
+          load: (d) => {
+            value = d as number;
+          },
+        });
+      });
+
+    function runOnce(peekBeforeStep: boolean) {
+      const seen: number[] = [];
+      const observer: Controller = {
+        faction: F2,
+        decide(input) {
+          const ch = input.snapshot.channels[TestVal.id] as { value: number } | undefined;
+          seen.push(ch?.value ?? -1);
+          if ((ch?.value ?? 0) === 99) {
+            input.issue(TestCmd.type, { n: 123 });
+          }
+        },
+      };
+      const sim = createSimulation(baseConfig({ controllers: [observer] }), [makeChannelMod()]);
+      // Due at tick 1 (the same tick observer runs at tick 1).
+      sim.submit(envelope(1, F1, TestCmd.type, { n: 99 }));
+      sim.step(); // tick 0
+      if (peekBeforeStep) {
+        sim.snapshot(F2);
+      }
+      sim.step(); // tick 1: command sets value=99; controller must still see 0!
+      if (peekBeforeStep) {
+        sim.snapshot(F2);
+      }
+      sim.step(); // tick 2: controller sees 99 and issues { n: 123 } for tick 3
+      sim.step(); // tick 3
+      return { seen, hash: sim.hash() };
+    }
+
+    const withoutPeek = runOnce(false);
+    const withPeek = runOnce(true);
+    expect(withoutPeek.seen).toEqual([0, 0, 99, 99]);
+    expect(withPeek.seen).toEqual(withoutPeek.seen);
+    expect(withPeek.hash).toBe(withoutPeek.hash);
   });
 });

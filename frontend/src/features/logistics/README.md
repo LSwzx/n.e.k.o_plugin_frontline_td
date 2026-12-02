@@ -25,7 +25,7 @@
   [contracts.md](../../../../docs/generated/contracts.md)。
 
 ## 拥有的组件
-- `CargoStore`（含 `baseCap0..3`、`syncedEpoch`）、`SiteStore { kind: u16 }`、
+- `CargoStore`（含 `baseCap0..3`、`syncedEpoch`）、`SiteStore { kind: u16, converted: u8 }`、
   `EnergyLow`/`EnergyEmpty`/`PowerOutModifier`（均走第三段 `mult_bp`，
   `PowerOutModifier` 作用于 `combat/protocol` 的 `FireRate`）：本模块 `claimWriter`。
 - `LogisticsNode`、`Interceptor`、`FixedAttach`：spawn 挂载、经
@@ -38,7 +38,7 @@
 - 经 `onAfterStructural` 钩子与 `logistics.resolve` 按 `syncedEpoch` 和
   `ctx.hasEntityModifier` 无状态同步 `baseCap > 0` 槽位的 `CargoCapacity`
   （工地/回收/路牌免疫）：初生满载槽仅在带 `SLOT_SPAWN_FILLED` 首次同步时
-  按新上限填满并清标志，此后运行期严守物理货物守恒——既有 `amt` 仅向上截断至
+  按新上限填满并清标志，此后运行期严守物理货物守恒——既有 `amt` 仅向下截断至
   `newCap`、不按比例增减，缩容已满时清零陈旧 `since`/`unmet`（ADR 0067）。
 - `logistics.resolve` 同步上限后结算 `ConsumeIntent`/`DepositIntent`；工地竣工移除
   `UnderConstruction` 时经 `onAfterStructural` 即时将 `SiteStore` 转为运营 `CargoStore`

@@ -631,4 +631,100 @@ describe('intent router', () => {
     expect(client.submitted.map((c) => c.type)).toEqual([CancelCommand.type, PlaceCommand.type]);
     expect(speedSpy).toHaveBeenCalledWith(2);
   });
+
+  it('guards paused selection.deactivate against overlapping drafts and chunks unpaused rebuild_all at 256', () => {
+    const turretIdx = structureIndex('frontline_td:turret');
+    const latestWaiting = {
+      observer: 1,
+      channels: {
+        [StructuresChannel.id]: {
+          handles: new Float64Array([10]),
+          kind: new Uint16Array([turretIdx]),
+          x: new Uint16Array([2]),
+          y: new Uint16Array([2]),
+          faction: new Uint16Array([1]),
+          state: new Uint8Array([STATE_WAITING]),
+          progressBp: new Uint16Array([0]),
+          hpBp: new Uint16Array([10000]),
+          paidCostBp: new Uint32Array([10000]),
+        },
+      },
+      layers: {},
+      events: [],
+      tick: 5,
+    } as unknown as Snapshot;
+    const client = fakeClient(latestWaiting);
+    const router = createIntentRouter({ client, db });
+    useRuntimeStore.getState().setStats({
+      tick: 5 as never,
+      speedIndex: 0,
+      paused: true,
+      tickRate: 0,
+      entityCount: 0,
+      systems: [],
+      probes: {},
+    });
+
+    // Cancel waiting handle 10 and queue an overlapping draft on (2,2).
+    usePausePlanStore.getState().toggleCancel(10);
+    usePausePlanStore.getState().addPlacement({
+      kindId: 'frontline_td:turret',
+      x: 2,
+      y: 2,
+      w: 1,
+      h: 1,
+      blueprint: true,
+      activate: false,
+      queuedAtTick: 5,
+    });
+
+    useSelectionStore.getState().setSelection(new Set([10]), false);
+    router.dispatch({ kind: 'selection.deactivate' });
+    // Overlapping draft must keep handle 10 cancelled rather than stripping it.
+    expect(usePausePlanStore.getState().cancels).toEqual([10]);
+    expect(usePausePlanStore.getState().deactivates).toEqual([]);
+
+    // Unpaused rebuild_all with 300 rebuild blueprints chunks ActivateCommand to <=256 handles.
+    usePausePlanStore.getState().reset();
+    const count = 300;
+    const latestMany = {
+      observer: 1,
+      channels: {
+        [StructuresChannel.id]: {
+          handles: Float64Array.from({ length: count }, (_, idx) => idx + 1),
+          kind: new Uint16Array(count).fill(turretIdx),
+          x: new Uint16Array(count),
+          y: new Uint16Array(count),
+          faction: new Uint16Array(count).fill(1),
+          state: new Uint8Array(count).fill(STATE_BLUEPRINT),
+          progressBp: new Uint16Array(count),
+          hpBp: new Uint16Array(count).fill(10000),
+          paidCostBp: new Uint32Array(count).fill(10000),
+          flags: new Uint8Array(count).fill(STRUCT_FLAG_REBUILD),
+        },
+      },
+      layers: {},
+      events: [],
+      tick: 6,
+    } as unknown as Snapshot;
+    const clientMany = fakeClient(latestMany);
+    const routerMany = createIntentRouter({ client: clientMany, db });
+    useRuntimeStore.getState().setStats({
+      tick: 6 as never,
+      speedIndex: 1,
+      paused: false,
+      tickRate: 20,
+      entityCount: 0,
+      systems: [],
+      probes: {},
+    });
+    routerMany.dispatch({ kind: 'build.rebuild_all' });
+    expect(clientMany.submitted).toHaveLength(2);
+    expect((clientMany.submitted[0]?.payload as { blueprints: number[] }).blueprints).toHaveLength(
+      256,
+    );
+    expect((clientMany.submitted[1]?.payload as { blueprints: number[] }).blueprints).toHaveLength(
+      44,
+    );
+  });
 });

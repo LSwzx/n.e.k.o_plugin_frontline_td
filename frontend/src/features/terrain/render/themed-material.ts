@@ -58,7 +58,6 @@ export function createThemedTerrainMaterial(
     metalness: 0,
   });
   mat.onBeforeCompile = (shader) => {
-    (mat as unknown as { _dbg?: unknown })._dbg = shader;
     shader.uniforms['uRampLow'] = { value: new THREE.Color(t.rampLow) };
     shader.uniforms['uRampHigh'] = { value: new THREE.Color(t.rampHigh) };
     shader.uniforms['uCliffColor'] = { value: new THREE.Color(t.cliffColor) };

@@ -56,6 +56,16 @@ export function createIntentRouter(deps: {
 
   const isPaused = (): boolean => useRuntimeStore.getState().stats?.paused === true;
 
+  const submitChunkedBlueprints = (commandType: string, blueprints: readonly number[]): void => {
+    const MAX_BLUEPRINTS_PER_COMMAND = 256;
+    for (let i = 0; i < blueprints.length; i += MAX_BLUEPRINTS_PER_COMMAND) {
+      client.submit({
+        type: commandType,
+        payload: { blueprints: blueprints.slice(i, i + MAX_BLUEPRINTS_PER_COMMAND) },
+      });
+    }
+  };
+
   const submitOrQueueCancel = (targets: readonly number[]): void => {
     if (isPaused()) {
       const added = usePausePlanStore.getState().queueCancels(targets);
@@ -306,9 +316,7 @@ export function createIntentRouter(deps: {
           }
         } else {
           const blueprints = selected.filter((h) => stateByHandle.get(h) === STATE_BLUEPRINT);
-          if (blueprints.length > 0) {
-            client.submit({ type: ActivateCommand.type, payload: { blueprints } });
-          }
+          submitChunkedBlueprints(ActivateCommand.type, blueprints);
         }
         return;
       }
@@ -335,6 +343,7 @@ export function createIntentRouter(deps: {
         if (isPaused()) {
           const plan = usePausePlanStore.getState();
           const activateSet = new Set(plan.activates);
+          const cancelSet = new Set(plan.cancels);
           const toDeactivate: number[] = [];
           let changed = 0;
           for (const h of selected) {
@@ -343,6 +352,12 @@ export function createIntentRouter(deps: {
               plan.toggleActivate(h);
               changed += 1;
             } else if (st === STATE_WAITING) {
+              if (
+                cancelSet.has(h) &&
+                findOverlappingDraftIdForHandle(latest, db, plan.placements, h) !== null
+              ) {
+                continue;
+              }
               toDeactivate.push(h);
             }
           }
@@ -354,9 +369,7 @@ export function createIntentRouter(deps: {
           }
         } else {
           const blueprints = selected.filter((h) => stateByHandle.get(h) === STATE_WAITING);
-          if (blueprints.length > 0) {
-            client.submit({ type: DeactivateCommand.type, payload: { blueprints } });
-          }
+          submitChunkedBlueprints(DeactivateCommand.type, blueprints);
         }
         return;
       }
@@ -391,7 +404,7 @@ export function createIntentRouter(deps: {
             useToastStore.getState().push('info', i18n.t('hud.queued_paused'), 'queued-paused');
           }
         } else {
-          client.submit({ type: ActivateCommand.type, payload: { blueprints: targets } });
+          submitChunkedBlueprints(ActivateCommand.type, targets);
         }
         return;
       }

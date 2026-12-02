@@ -92,6 +92,7 @@ export function createConstructionModule(
         coreW: builder.claimWriter(Core),
         reservations: new Map(),
         pendingDemolish: new Set(),
+        pendingDespawn: new Set(),
         projects: new Map(),
         nextProjectId: 1,
         segmentParts: options.segmentParts ?? [],
@@ -106,6 +107,7 @@ export function createConstructionModule(
       env.projects.clear();
       env.nextProjectId = 1;
       env.pendingDemolish.clear();
+      env.pendingDespawn.clear();
 
       // Tag/spawn-only components this module owns but never writes
       // fields of (ADR 0047).
@@ -126,6 +128,7 @@ export function createConstructionModule(
         phase: 'capture_fog',
         run() {
           env.pendingDemolish.clear();
+          env.pendingDespawn.clear();
         },
       });
 

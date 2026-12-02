@@ -114,9 +114,14 @@ export function makePlacementView(
         }
         if (freedHandles !== undefined && freedHandles.has(handle)) {
           // Only pre-completion sites vanish immediately on cancel; operational
-          // buildings still require demolishTicks and stay occupied until finished.
+          // buildings still require demolishTicks, so blueprint placement treats
+          // them as demolishingOwn (matching sim env.pendingDemolish).
           if (state !== STATE_OPERATIONAL && state !== STATE_DEMOLISHING) {
             freedOwn.push({ x, y, w, h });
+            continue;
+          }
+          if (state === STATE_OPERATIONAL && allowOwnDemolishing) {
+            demolishingOwn.push({ x, y, w, h });
             continue;
           }
         }

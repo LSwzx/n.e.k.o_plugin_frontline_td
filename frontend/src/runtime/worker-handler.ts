@@ -243,6 +243,9 @@ export function createWorkerHandler(options: WorkerHandlerOptions): {
           return;
         case 'inspect':
           inspectHandle = message.handle;
+          if (host !== null && !crashed && firstSnapshotPosted) {
+            post({ kind: 'inspection', inspection: host.inspect(inspectHandle) });
+          }
           return;
         default:
           postError('unknown worker message kind');

@@ -271,11 +271,14 @@ function stepOnce(i: SimInternals, ctx: SystemContext): void {
   // snapshots or the tick about to run.
   i.tickEvents = i.tickEvents.filter((event) => event.tick >= i.snapshotCache.tick);
 
+  // Controllers observe the exact end-of-previous-tick snapshot before this
+  // tick's due effects or commands mutate world state (issues target tick + 1).
+  runControllers(i, ctx);
+
   for (let phase = 0; phase < PHASES.length; phase++) {
     runDueEffects(i, ctx, phase);
     if (phase === COMMAND_PHASE) {
       applyDueCommands(i, ctx);
-      runControllers(i, ctx);
     }
     for (const system of i.systems) {
       if (system.phase !== phase) {

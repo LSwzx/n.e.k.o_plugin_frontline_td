@@ -109,7 +109,7 @@ function addToSquad(
   const prev = new Map<number, number[]>();
   const member = ctx.read(SquadMember);
   for (const id of ids) {
-    const old = member.squad[id] ?? 0;
+    const old = ctx.has(SquadMember, id as EntityId) ? (member.squad[id] ?? 0) : 0;
     if (old !== 0 && old !== squad.id) {
       const list = prev.get(old) ?? [];
       list.push(id);

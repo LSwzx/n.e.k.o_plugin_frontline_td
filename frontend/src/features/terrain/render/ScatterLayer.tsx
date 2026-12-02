@@ -104,7 +104,7 @@ export function ScatterLayer({ ctx }: SceneLayerProps) {
   const stoneGeo = useMemo(() => createRockGeometry(0.13, 53), []);
   const oreGeo = useMemo(() => createOreClusterGeometry(), []);
   const shrubGeo = useMemo(() => createShrubGeometry(), []);
-  const grassMat = useMemo(
+  const { material: grassMat, uTime: grassTimeUniform } = useMemo(
     () => createGrassMaterial(palette.grass, fog, scatterTransition),
     [palette.grass, fog, scatterTransition],
   );
@@ -114,8 +114,8 @@ export function ScatterLayer({ ctx }: SceneLayerProps) {
   );
 
   useEffect(() => {
-    grassTimeRef.current = (grassMat.userData['uTime'] as { value: number } | undefined) ?? null;
-  }, [grassMat]);
+    grassTimeRef.current = grassTimeUniform;
+  }, [grassTimeUniform]);
   useGpuResource(grassMat);
   useGpuResource(propMats);
   useGpuResource(grassGeo);
