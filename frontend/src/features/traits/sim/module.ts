@@ -1,4 +1,4 @@
-// Traits module (ADR 0068): the mode's controller schedules an offer when a
+// Traits module (ADR 0070): the mode's controller schedules an offer when a
 // new layer starts, the choosing faction answers by command, and the taken
 // traits turn into a material grant plus difficulty knobs the mode director
 // reads through TraitsDifficultyChannel. All mutable state lives in save()/

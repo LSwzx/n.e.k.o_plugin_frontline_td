@@ -1,4 +1,4 @@
-// Traits module contract (ADR 0068): an opposing faction opens the offer, the
+// Traits module contract (ADR 0070): an opposing faction opens the offer, the
 // choosing faction answers, and the answer turns into a grant plus difficulty
 // knobs. Validation runs before any state change (ADR 0027).
 import { beforeEach, describe, expect, it, vi } from 'vitest';

@@ -1,4 +1,4 @@
-// Traits protocol (ADR 0068): the mode schedules an offer, the choosing
+// Traits protocol (ADR 0070): the mode schedules an offer, the choosing
 // faction answers with picks (empty = decline). `TraitsChannel` is the
 // per-observer view the HUD chooser renders; `TraitsDifficultyChannel` is
 // deliberately cross-faction — it is the only way the assault director can

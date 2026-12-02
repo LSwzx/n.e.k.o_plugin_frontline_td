@@ -24,7 +24,7 @@ export interface AssaultModeContext {
   logistics: LogisticsModule;
 }
 
-// Trait rewards are paid in material (ADR 0068); a pack without it is a
+// Trait rewards are paid in material (ADR 0070); a pack without it is a
 // content bug, not something to degrade around silently.
 const REWARD_CARGO_ID = 'frontline_td:material';
 
