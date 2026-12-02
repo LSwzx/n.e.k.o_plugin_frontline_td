@@ -52,9 +52,15 @@ describe('LogisticsSection & ModifiersSection markup (ADR 0066)', () => {
           },
           {
             stat: 'move',
-            source: 'frontline_td:logistics.energy_empty',
+            source: 'frontline_td:test.mult_slow',
             op: 'mult_bp',
             value: -9000,
+          },
+          {
+            stat: 'move',
+            source: 'frontline_td:logistics.energy_empty',
+            op: 'mult_bp',
+            value: -10000,
           },
           {
             stat: 'fire',

@@ -187,6 +187,7 @@ function InputBridge({
         db,
         map: ctx.map,
         heights,
+        isHostile: ctx.isHostile,
         camera: () => cameraRef.current,
         size,
         rect: () => el.getBoundingClientRect(),
@@ -212,7 +213,7 @@ function InputBridge({
       uninstall();
       router.setCanvasHandler(null);
     };
-  }, [gl, size, client, db, heights, ctx.map, canvasIntents, router]);
+  }, [gl, size, client, db, heights, ctx.map, ctx.isHostile, canvasIntents, router]);
 
   return null;
 }

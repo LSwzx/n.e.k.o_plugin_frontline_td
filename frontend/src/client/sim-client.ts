@@ -191,9 +191,26 @@ export function createSimClient(workerOrFactory: WorkerLike | (() => WorkerLike)
       activeWorker.postMessage({ kind: 'command', command });
     },
     setSpeedIndex(index: number): void {
+      const stats = useRuntimeStore.getState().stats;
+      if (stats !== null && pinnedTick === null) {
+        useRuntimeStore.getState().setStats({
+          ...stats,
+          speedIndex: index,
+          paused: index === 0,
+        });
+      }
       activeWorker.postMessage({ kind: 'set_speed', index });
     },
     togglePause(): void {
+      const stats = useRuntimeStore.getState().stats;
+      if (stats !== null && pinnedTick === null) {
+        const paused = !stats.paused;
+        useRuntimeStore.getState().setStats({
+          ...stats,
+          paused,
+          speedIndex: paused ? 0 : stats.speedIndex > 0 ? stats.speedIndex : 1,
+        });
+      }
       activeWorker.postMessage({ kind: 'toggle_pause' });
     },
     snapshots(): SnapshotPair {

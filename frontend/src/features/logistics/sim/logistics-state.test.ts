@@ -147,7 +147,8 @@ describe('logistics state', () => {
     out = w3.sim.inspect(F1, w3.handles[1] ?? (0 as EntityHandle));
     const emptyMod = out?.modifiers.find((m) => m.source === EnergyEmptyModifier.id);
     expect(emptyMod?.value).toBe(DB.logistics.emptySpeedBp);
-    expect(emptyMod?.value).toBe(-9000);
+    // Empty is a hard stop, not a crawl: the stage-3 product zeroes at -10000.
+    expect(emptyMod?.value).toBe(-10000);
     expect(out?.modifiers.map((m) => m.source) ?? []).not.toContain(EnergyLowModifier.id);
     expect(out?.modifiers.map((m) => m.source) ?? []).not.toContain(PowerOutModifier.id);
     const depotOut = w3.sim.inspect(F1, w3.handles[2] ?? (0 as EntityHandle));
@@ -273,7 +274,7 @@ describe('logistics state', () => {
     expect(w.inspect(2)?.slots[0]?.amount).toBe(w.inspect(5, 2)?.slots[0]?.amount);
   });
 
-  it('energy modifiers use mult_bp (Stage 3) so additive rate_bp speed buffs cannot dilute blackout', () => {
+  it('blackout stops the mover dead even under a +50000 rate_bp speed buff', () => {
     expect(EnergyLowModifier.op).toBe('mult_bp');
     expect(EnergyEmptyModifier.op).toBe('mult_bp');
     expect(PowerOutModifier.op).toBe('mult_bp');
@@ -358,9 +359,10 @@ describe('logistics state', () => {
     run(wEmpty.sim, 10);
     const distBase = (wBase.sim.probes()['frontline_td:test.mover_x'] ?? 0) - startXBase;
     const distEmpty = (wEmpty.sim.probes()['frontline_td:test.mover_x'] ?? 0) - startXEmpty;
-    // -9000 mult_bp leaves 10% speed regardless of +50000 rate_bp buff.
+    // The same +50000 rate_bp buff is on both worlds: the buffed mover walks,
+    // the empty one does not move at all (mult_bp -10000 zeroes the product).
     expect(distBase).toBeGreaterThan(1.0);
-    expect(distEmpty).toBeCloseTo(distBase * 0.1, 2);
+    expect(distEmpty).toBe(0);
   });
 
   it('LogisticsLoad scales vehicleLoadMilli per faction', () => {

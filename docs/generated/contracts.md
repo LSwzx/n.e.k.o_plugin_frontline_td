@@ -54,15 +54,15 @@
 
 | 系统 | 阶段 | 每 N tick | 偏移 | 读取 | 发出 |
 |---|---|---|---|---|---|
-| `frontline_td:construction.tick_state` | command | 1 | 0 | — | — |
 | `frontline_td:construction.free_dead` | cleanup | 1 | 0 | `frontline_td:combat.died` | — |
-| `frontline_td:construction.progress` | construction | 1 | 0 | — | `frontline_td:construction.completed` |
+| `frontline_td:construction.progress` | construction | 1 | 0 | — | `frontline_td:combat.heal`、`frontline_td:construction.completed` |
 | `frontline_td:construction.activate` | construction | 20 | 0 | — | — |
 | `frontline_td:construction.salvage_gc` | construction | 20 | 0 | — | — |
 | `frontline_td:construction.capture_rebuild` | construction | 1 | 0 | `frontline_td:capture.completed` | — |
 | `frontline_td:construction.road_progress` | construction | 1 | 0 | — | — |
+| `frontline_td:construction.tick_state` | capture_fog | 1 | 0 | — | — |
 
-- 命令：`frontline_td:construction.activate`、`frontline_td:construction.cancel`、`frontline_td:construction.place`、`frontline_td:construction.upgrade_links`
+- 命令：`frontline_td:construction.activate`、`frontline_td:construction.cancel`、`frontline_td:construction.deactivate`、`frontline_td:construction.place`、`frontline_td:construction.upgrade_links`
 
 - 快照通道：`frontline_td:construction.roadworks`、`frontline_td:construction.salvage`、`frontline_td:construction.structures`
 
@@ -93,6 +93,7 @@
 | `frontline_td:combat.fire` | combat_intent | 1 | 0 | — | `frontline_td:combat.damage`、`frontline_td:combat.shot`、`frontline_td:logistics.consume` |
 | `frontline_td:combat.resolve` | resolve | 1 | 0 | `frontline_td:combat.damage` | `frontline_td:combat.died` |
 | `frontline_td:combat.despawn` | cleanup | 1 | 0 | `frontline_td:combat.died` | — |
+| `frontline_td:combat.heal` | capture_fog | 1 | 0 | `frontline_td:combat.heal` | — |
 
 - 检查器：`frontline_td:combat`
 
@@ -172,12 +173,12 @@
 
 | 组件 | 字段 | 所属 | 写者 |
 |---|---|---|---|
-| `frontline_td:blueprint` | kind: u16、x: u16、y: u16、activated: u8、orderTick: u32 | frontline_td:construction | frontline_td:construction |
+| `frontline_td:blueprint` | kind: u16、x: u16、y: u16、activated: u8、orderTick: u32、origin: u8、waitingReason: u8 | frontline_td:construction | frontline_td:construction |
 | `frontline_td:capture` | owner: u16、progress: u32、done: u8、kind: u16、x: u16、y: u16、leader: u16、contested: u8 | frontline_td:capture | frontline_td:capture |
 | `frontline_td:combat.health` | hp: i32、max: i32、baseMax: i32、syncedEpoch: u32 | frontline_td:combat | frontline_td:combat |
 | `frontline_td:combat.targetable` | radius: f64 | frontline_td:combat | — |
 | `frontline_td:combat.weapon` | range: f64、damage: i32、cooldown: u32、readyAt: u32、costCargo: u16、costAmount: i32、target: f64 | frontline_td:combat | frontline_td:combat |
-| `frontline_td:construction_progress` | progress: u32、total: u32、mode: u8 | frontline_td:construction | frontline_td:construction |
+| `frontline_td:construction_progress` | progress: u32、total: u32、mode: u8、startHpBp: u16 | frontline_td:construction | frontline_td:construction |
 | `frontline_td:core` | — | frontline_td:construction | frontline_td:construction |
 | `frontline_td:faction` | id: u16 | kernel | kernel |
 | `frontline_td:in_world` | — | kernel | kernel |
@@ -226,10 +227,12 @@
 | `frontline_td:capture.completed` | event | all |
 | `frontline_td:combat.damage` | intent | — |
 | `frontline_td:combat.died` | event | all |
+| `frontline_td:combat.heal` | intent | — |
 | `frontline_td:combat.shot` | event | all |
 | `frontline_td:construction.activate` | command | — |
 | `frontline_td:construction.cancel` | command | — |
 | `frontline_td:construction.completed` | event | issuer |
+| `frontline_td:construction.deactivate` | command | — |
 | `frontline_td:construction.place` | command | — |
 | `frontline_td:construction.upgrade_links` | command | — |
 | `frontline_td:kernel.command_rejected` | event | issuer |

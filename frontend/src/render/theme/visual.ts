@@ -114,16 +114,16 @@ interface VisualGeometry {
   bevel: number;
 }
 
-// Foundation pad under each structure: a graphite slab slightly larger
-// than the footprint with an emissive edge trim — what separates industry
-// from nature.
+// Foundation pad under each structure: a graphite slab fitted inside
+// the logical footprint with an emissive edge trim — what separates
+// industry from nature without overlapping adjacent structures.
 interface VisualPad {
   color: string;
   edge: string;
   roughness: number;
   metalness: number;
   envMapIntensity: number;
-  // Extra footprint margin on each side, in cells.
+  // Margin applied on each side of the logical footprint, in cells (negative insets cleanly).
   margin: number;
   height: number;
   emissiveBoost: number;
@@ -172,9 +172,9 @@ export const VISUAL: RenderVisual = {
     shadow: true,
   },
   terrain: {
-    // Meadow ramp: valley green → sunlit grass, warm dirt on cliffs.
-    rampLow: '#4f7c3e',
-    rampHigh: '#9cbf74',
+    // Meadow ramp: sunlit spring valley green → warm plateau grass, dirt on cliffs.
+    rampLow: '#6b9652',
+    rampHigh: '#9ec076',
     cliffColor: '#a99e88',
     cliffStart: 0.55,
     cliffEnd: 0.82,
@@ -242,7 +242,7 @@ export const VISUAL: RenderVisual = {
     roughness: 0.55,
     metalness: 0.25,
     envMapIntensity: 1,
-    margin: 0.35,
+    margin: -0.02,
     height: 0.12,
     emissiveBoost: 1.6,
   },

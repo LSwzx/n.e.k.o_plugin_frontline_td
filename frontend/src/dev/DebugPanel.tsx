@@ -2,8 +2,8 @@
 // tick, speed, tick rate, entity count, top systems by avg time,
 // last worker error, and pause / speed step controls.
 import { useTranslation } from 'react-i18next';
+import { useIntentRouter } from '../client/intent';
 import { useRuntimeStore } from '../client/runtime-store';
-import type { SimClient } from '../client/sim-client';
 import { useUiStore } from '../client/ui-store';
 import { localName } from '../content/index';
 import { SPEED_STEPS } from '../protocol/index';
@@ -19,15 +19,14 @@ const COST_TOGGLES = [
 ] as const;
 
 export function DebugPanel({
-  client,
   sceneLayerIds,
 }: {
-  client: SimClient;
   // Assembled SCENE_LAYERS ids, passed in by app so dev/ stays
   // feature-free.
   sceneLayerIds: readonly string[];
 }) {
   const { t } = useTranslation();
+  const router = useIntentRouter();
   const stats = useRuntimeStore((state) => state.stats);
   const error = useRuntimeStore((state) => state.error);
   const grassDensity = useUiStore((state) => state.grassDensity);
@@ -303,7 +302,7 @@ export function DebugPanel({
           size="sm"
           variant={stats?.paused === true ? 'active' : 'default'}
           onClick={() => {
-            client.togglePause();
+            router.dispatch({ kind: 'runtime.toggle_pause' });
           }}
         >
           {stats?.paused === true ? t('dev.resume') : t('dev.pause')}
@@ -316,7 +315,7 @@ export function DebugPanel({
               stats !== null && !stats.paused && stats.speedIndex === index ? 'active' : 'default'
             }
             onClick={() => {
-              client.setSpeedIndex(index);
+              router.dispatch({ kind: 'runtime.set_speed', index });
             }}
           >
             {t('dev.speed_value', { n: index })}

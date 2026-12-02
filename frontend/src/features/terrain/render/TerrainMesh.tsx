@@ -10,6 +10,7 @@ import { renderNowMs } from '../../../client/capture-mode';
 import { useCameraStore } from '../../../client/camera-store';
 import { useInteractionStore } from '../../../client/interaction-store';
 import { useUiStore } from '../../../client/ui-store';
+import { HEIGHT_STEP } from '../../../client/world';
 import type { ContentDb } from '../../../content/index';
 import { cameraTransitionState } from '../../../render/camera-transition';
 import { VISUAL } from '../../../render/theme/index';
@@ -25,7 +26,11 @@ import {
   createRgbaSurfaceTexture,
   resolveRequiredDepositCargo,
 } from './surface-texture';
-import { createThemedTerrainMaterial, type ThemedTerrainUniforms } from './themed-material';
+import {
+  createThemedTerrainMaterial,
+  HEIGHT_RAMP_LEVELS,
+  type ThemedTerrainUniforms,
+} from './themed-material';
 
 function updateGridOverlayUniform(uniforms: ThemedTerrainUniforms | null): void {
   if (uniforms === null) {
@@ -159,24 +164,14 @@ export function TerrainMesh({ ctx }: SceneLayerProps) {
 
   // The same material instance serves the outskirts skirt mesh (in-bounds
   // cells see dOut = 0 so the haze fade is a no-op there).
+  const hasHeights = heights !== null;
   const themed = useMemo(() => {
-    if (heights === null) {
+    if (!hasHeights) {
       return null;
     }
-    let lo = Infinity;
-    let hi = -Infinity;
-    for (let i = 0; i < heights.length; i++) {
-      const h = heights[i] ?? 0;
-      if (h < lo) {
-        lo = h;
-      }
-      if (h > hi) {
-        hi = h;
-      }
-    }
     return createThemedTerrainMaterial(theme, {
-      heightMin: lo,
-      heightMax: hi,
+      heightMin: 0,
+      heightMax: HEIGHT_RAMP_LEVELS * HEIGHT_STEP,
       mapWidth: width,
       mapHeight: height,
       hazeFade:
@@ -192,7 +187,7 @@ export function TerrainMesh({ ctx }: SceneLayerProps) {
       surfaceMap: surfaceTex,
       depositMap: depositTex,
     });
-  }, [theme, heights, width, height, fog, cover, surfaceTex, depositTex]);
+  }, [hasHeights, theme, width, height, fog, cover, surfaceTex, depositTex]);
 
   useGpuResource(themed?.material);
 

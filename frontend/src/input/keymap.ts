@@ -71,6 +71,7 @@ export const KEYBINDING_GROUPS: readonly KeybindingGroup[] = [
     titleKey: 'help.group.global',
     entries: [
       { keys: 'Space', descKey: 'help.key.pause' },
+      { keys: 'Ctrl+Z', descKey: 'help.key.pause_undo' },
       { keys: '- / =', descKey: 'help.key.speed' },
       { keys: 'Tab', descKey: 'help.key.camera' },
       { keys: 'WASD / Arrows', descKey: 'help.key.pan' },

@@ -17,6 +17,7 @@ import {
   STATE_RUIN,
   STATE_SITE,
   STATE_WAITING,
+  STRUCT_FLAG_REBUILD,
   type ConstructionSalvage,
   type ConstructionStructures,
 } from '../protocol';
@@ -428,36 +429,27 @@ export function rebuildStructuresFull(
       const full = structureKindHeight(db, kindIndex);
       const progress = (channel.progressBp[i] ?? 0) / 10000;
 
+      const bpW = Math.max(0.5, w + padMargin * 2);
+      const bpH = Math.max(0.5, h + padMargin * 2);
+
       if (state === STATE_BLUEPRINT) {
-        writer.set(
-          bpMesh,
-          bpCount,
-          cx,
-          groundY + (full * 0.5) / 2,
-          cy,
-          w * 0.9,
-          full * 0.5,
-          h * 0.9,
-        );
+        const isRebuild = ((channel.flags?.[i] ?? 0) & STRUCT_FLAG_REBUILD) !== 0;
+        const bpHeight = full * (isRebuild ? 0.32 : 0.48);
+        writer.set(bpMesh, bpCount, cx, groundY + bpHeight / 2, cy, bpW, bpHeight, bpH);
         color.set(factionColorHex(faction, localFaction));
+        if (isRebuild) {
+          color.lerp(AMBER_COLOR, 0.85);
+        }
         bpMesh.setColorAt(bpCount, color);
         bpCount += 1;
         continue;
       }
 
       if (state === STATE_WAITING) {
-        writer.set(
-          waitMesh,
-          waitCount,
-          cx,
-          groundY + (full * 0.5) / 2,
-          cy,
-          w * 0.9,
-          full * 0.5,
-          h * 0.9,
-        );
+        const waitHeight = full * 0.56;
+        writer.set(waitMesh, waitCount, cx, groundY + waitHeight / 2, cy, bpW, waitHeight, bpH);
         color.set(factionColorHex(faction, localFaction));
-        color.lerp(AMBER_COLOR, 0.55);
+        color.lerp(AMBER_COLOR, 0.48);
         waitMesh.setColorAt(waitCount, color);
         waitCount += 1;
         continue;
@@ -499,18 +491,9 @@ export function rebuildStructuresFull(
       }
 
       // Foundation pad under built structures (field): graphite slab
-      // slightly larger than the footprint, sunk into the terrain.
+      // fitted inside the footprint, sunk slightly into the terrain.
       if (padMesh !== null && state !== STATE_RUIN) {
-        writer.set(
-          padMesh,
-          padCount,
-          cx,
-          groundY - 0.04 + padHeight / 2,
-          cy,
-          w + padMargin * 2,
-          padHeight,
-          h + padMargin * 2,
-        );
+        writer.set(padMesh, padCount, cx, groundY - 0.04 + padHeight / 2, cy, bpW, padHeight, bpH);
         padCount += 1;
       }
 

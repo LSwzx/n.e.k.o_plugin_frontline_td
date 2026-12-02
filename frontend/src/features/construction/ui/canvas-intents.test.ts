@@ -19,7 +19,7 @@ import { PlaceCommand } from '../protocol';
 import { SERVICE_LAYER_ID } from '../../logistics/protocol';
 import { TERRAIN_HEIGHT_LAYER_ID, TERRAIN_SURFACE_LAYER_ID } from '../../terrain/protocol';
 import { constructionCanvasIntents } from './canvas-intents';
-import { usePendingPlacementStore } from './pending-placements';
+import { usePausePlanStore } from './pause-plan';
 
 vi.mock('i18next', () => ({
   default: {
@@ -84,7 +84,7 @@ function makeEnv(
     db: customDb,
     map,
     heights: map.grid.heights,
-    rayAt: () => ({ origin: { x: 0, y: 10, z: 0 }, dir: { x: 0, y: -1, z: 0 } }),
+    rayAt: () => ({ origin: { x: 19.5, y: 10, z: 39.5 }, dir: { x: 0, y: -1, z: 0 } }),
     groundAt: () => ({ x: 20, y: 40 }),
     project: () => ({ x: 0, y: 0, inFront: true }),
   };
@@ -141,7 +141,7 @@ describe('constructionCanvasIntents unlock gating', () => {
     buildPlaceHandler.handle({ kind: 'build.place', x: 100, y: 100, blueprint: false }, env, 1000);
 
     expect(submit).not.toHaveBeenCalled();
-    expect(usePendingPlacementStore.getState().items).toHaveLength(0);
+    expect(usePausePlanStore.getState().placements).toHaveLength(0);
     expect(useToastStore.getState().items).toEqual([
       expect.objectContaining({
         tone: 'danger',
@@ -167,7 +167,7 @@ describe('constructionCanvasIntents unlock gating', () => {
     ]);
   });
 
-  it('submits PlaceCommand and queues pendingPlacement when unlocked while paused', () => {
+  it('buffers paused placement in PausePlanStore without submitting until unpause, and supports immediate cancel', () => {
     const { gatedDb, turretId } = makeGatedDb();
     const { env, submit } = makeEnv(gatedDb, snapshotWithUnlocks(['frontline_td:unlock.turret']));
     useRuntimeStore.getState().setStats(makeStats(true));
@@ -175,16 +175,39 @@ describe('constructionCanvasIntents unlock gating', () => {
 
     buildPlaceHandler.handle({ kind: 'build.place', x: 100, y: 100, blueprint: false }, env, 1000);
 
-    expect(submit).toHaveBeenCalledWith({
-      type: PlaceCommand.type,
-      payload: { kind: turretId, x: 19, y: 39, blueprint: false },
+    expect(submit).not.toHaveBeenCalled();
+    expect(usePausePlanStore.getState().placements).toHaveLength(1);
+    expect(usePausePlanStore.getState().placements[0]).toMatchObject({
+      kindId: turretId,
+      x: 19,
+      y: 39,
+      blueprint: false,
     });
-    expect(usePendingPlacementStore.getState().items).toHaveLength(1);
     expect(useToastStore.getState().items).toEqual([
       expect.objectContaining({
         tone: 'info',
         text: 'hud.queued_paused',
       }),
     ]);
+
+    // Demolish click on the buffered paused draft removes it locally without touching the sim.
+    const demolishClick = constructionCanvasIntents.find((h) => h.kind === 'demolish.click');
+    demolishClick?.handle({ kind: 'demolish.click', x: 100, y: 100 }, env, 1050);
+    expect(usePausePlanStore.getState().placements).toHaveLength(0);
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it('submits PlaceCommand with activate: true for Shift+Click blueprints when running', () => {
+    const { gatedDb, turretId } = makeGatedDb();
+    const { env, submit } = makeEnv(gatedDb, snapshotWithUnlocks(['frontline_td:unlock.turret']));
+    useRuntimeStore.getState().setStats(makeStats(false));
+    useInteractionStore.getState().enterPlace(turretId);
+
+    buildPlaceHandler.handle({ kind: 'build.place', x: 100, y: 100, blueprint: true }, env, 1000);
+
+    expect(submit).toHaveBeenCalledWith({
+      type: PlaceCommand.type,
+      payload: { kind: turretId, x: 19, y: 39, blueprint: true, activate: true },
+    });
   });
 });

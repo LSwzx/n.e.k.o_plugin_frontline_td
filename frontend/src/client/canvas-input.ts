@@ -12,6 +12,7 @@ export interface CanvasInputEnv {
   readonly db: ContentDb;
   readonly map: ResolvedMap;
   readonly heights: ArrayLike<number>;
+  readonly isHostile?: (observer: number, faction: number) => boolean;
   rayAt(sx: number, sy: number): Ray;
   groundAt(sx: number, sy: number): { x: number; y: number } | null;
   project(x: number, y: number, elevOffset?: number): { x: number; y: number; inFront: boolean };

@@ -62,13 +62,43 @@ describe('terrain geometry winding', () => {
 
     // One top quad (two triangles) per cell.
     expect(upFaces).toBe(width * height * 2);
-    // Four cliff quads around the plateau, one horizontal normal per side:
-    // east +X, west -X, south +Z, north -Z.
-    expect(cliffDirs.get('1,0')).toBe(2);
-    expect(cliffDirs.get('-1,0')).toBe(2);
+    // Four cliff quads around the plateau plus 1 lateral sealing triangle on
+    // each exposed side (east +X, west -X) of the ramp at (2,1).
+    expect(cliffDirs.get('1,0')).toBe(3);
+    expect(cliffDirs.get('-1,0')).toBe(3);
     expect(cliffDirs.get('0,1')).toBe(2);
     expect(cliffDirs.get('0,-1')).toBe(2);
     expect(cliffDirs.size).toBe(4);
+  });
+
+  it('seals lateral height steps on ramp cells with non-degenerate outward triangles', () => {
+    // 4x3 grid: east-facing ramp at (1,1) sloping up toward plateau (2,1);
+    // north (1,0), south (1,2) and plateau's east neighbour (3,1) sit at height 0.
+    const width = 4;
+    const height = 3;
+    const heights = new Uint8Array(width * height);
+    const ramps = new Uint8Array(width * height);
+    heights[1 * width + 2] = 1;
+    ramps[1 * width + 1] = 1;
+    const geo = buildTerrainGeometry(width, height, heights, ramps);
+
+    const triCount = geo.indices.length / 3;
+    const sideDirs = new Map<string, number>();
+    for (let t = 0; t < triCount; t++) {
+      const n = triNormal(geo.positions, geo.indices, t);
+      expect(Number.isFinite(n.x) && Number.isFinite(n.y) && Number.isFinite(n.z)).toBe(true);
+      expect(n.y).toBeGreaterThanOrEqual(-1e-6);
+      if (n.y <= 0.01) {
+        const key = `${Math.round(n.x)},${Math.round(n.z)}`;
+        sideDirs.set(key, (sideDirs.get(key) ?? 0) + 1);
+      }
+    }
+    // Plateau (2,1) emits 4 cliff quads (2 tris per cardinal side) = 2 each;
+    // Ramp (1,1) adds 1 lateral sealing triangle on N (0,-1) and 1 on S (0,1).
+    expect(sideDirs.get('1,0')).toBe(2);
+    expect(sideDirs.get('-1,0')).toBe(2);
+    expect(sideDirs.get('0,-1')).toBe(3);
+    expect(sideDirs.get('0,1')).toBe(3);
   });
 
   it('ramp quads on every slope direction keep an upward normal', () => {

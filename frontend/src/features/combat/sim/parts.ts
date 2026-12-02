@@ -1,9 +1,10 @@
 // Spawn-part factories injected into units' and construction's spawn
-// sites: Health at full max (sites included), Targetable radius and
-// Weapon when the kind carries one.
+// sites: units and completed structures start at full max HP, build
+// sites start at SITE_START_HP_BP (10%) and scale up with build progress.
 import type { ResolvedStructure, ResolvedUnit, ResolvedWeapon } from '../../../content/index';
-import { MILLI } from '../../../core/index';
+import { floorDiv, MILLI } from '../../../core/index';
 import type { ComponentRef, SpawnInit } from '../../../kernel/index';
+import { SITE_START_HP_BP } from '../protocol';
 import { FREE_COST_CARGO, Health, Targetable, Weapon } from './components';
 
 type Part = readonly [ComponentRef, Record<string, number>?];
@@ -45,11 +46,21 @@ export function roadSegmentParts(desc: { hp: number }): SpawnInit {
 }
 
 // Combat spawn-part factory for structures (optional Health, Targetable, optional Weapon).
-export function structureParts(kind: ResolvedStructure): SpawnInit {
+export function structureParts(
+  kind: ResolvedStructure,
+  _x?: number,
+  _y?: number,
+  phase: 'site' | 'complete' = 'complete',
+  _tick?: number,
+  _costScaleBp?: number,
+  startHpBp = SITE_START_HP_BP,
+): SpawnInit {
   const init: Part[] = [];
   if (kind.hp !== undefined) {
-    const hp = kind.hp * MILLI;
-    init.push([Health, { hp, max: hp, baseMax: hp }]);
+    const max = kind.hp * MILLI;
+    const clampedBp = Math.max(1, Math.min(10000, Math.trunc(startHpBp)));
+    const hp = phase === 'site' ? Math.max(1, floorDiv(max * clampedBp, 10000)) : max;
+    init.push([Health, { hp, max, baseMax: max }]);
   }
   init.push([Targetable, { radius: Math.max(kind.footprint.w, kind.footprint.h) / 2 }]);
   if (kind.weapon !== undefined) {

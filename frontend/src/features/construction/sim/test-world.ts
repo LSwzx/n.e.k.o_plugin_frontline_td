@@ -6,7 +6,7 @@ import { loadContent } from '../../../content/index';
 import type { EntityHandle, Serializable } from '../../../core/index';
 import { contentId, toFactionId, toTick } from '../../../core/index';
 import type { FactionId } from '../../../core/index';
-import { Faction, InWorld, createSimulation } from '../../../kernel/index';
+import { Faction, InWorld, createSimulation, type SystemContext } from '../../../kernel/index';
 import type { SimConfig, SimModule, SpawnInit } from '../../../kernel/index';
 import { COMMAND_REJECTED } from '../../../core/index';
 import type { CommandEnvelope, CommandRejectedPayload } from '../../../core/index';
@@ -76,8 +76,12 @@ export interface WorldOpts {
   ruinParts?: readonly RuinPartsFn[];
   // Faction relations for exclusion/hostility tests.
   relations?: readonly { a: number; b: number; relation: 'hostile' | 'allied' | 'neutral' }[];
+  // Injected health readout (combat wires healthFraction).
+  healthBp?: (ctx: SystemContext, id: number) => number;
   // Extra sim modules appended after construction (e.g. combat).
   extraModules?: readonly SimModule[];
+  // Initial unowned capture ruins spawned on match start.
+  neutralRuins?: readonly { kind: number; x: number; y: number }[];
 }
 
 interface InspectConstruction {
@@ -129,6 +133,8 @@ export function buildWorld(opts: WorldOpts): BuiltWorld {
     ...(opts.segmentParts !== undefined ? { segmentParts: opts.segmentParts } : {}),
     ruinParts: opts.ruinParts ?? [],
     starts: opts.starts ?? [],
+    ...(opts.healthBp !== undefined ? { healthBp: opts.healthBp } : {}),
+    ...(opts.neutralRuins !== undefined ? { neutralRuins: opts.neutralRuins } : {}),
   });
 
   const handles: EntityHandle[] = [];

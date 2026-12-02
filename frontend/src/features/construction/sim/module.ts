@@ -12,12 +12,22 @@ import { CombatDied } from '../../combat/protocol';
 import { CARGO_SLOTS, CargoStore, sget } from '../../logistics/sim/index';
 import type { TerrainApi } from '../../terrain/sim/index';
 import type { FactionStart } from '../../units/sim/index';
-import { BuildCost, BuildSpeed, ConstructionCompleted, SalvageRate } from '../protocol';
+import { HealIntent, SITE_START_HP_BP } from '../../combat/protocol';
+import {
+  BuildCost,
+  BuildSpeed,
+  ConstructionCompleted,
+  SalvageRate,
+  WAITING_LOCKED,
+  waitingReasonCode,
+} from '../protocol';
 import {
   Blueprint,
   Construction,
   Core,
   MODE_BUILD,
+  MODE_DEMOLISH,
+  ORIGIN_REBUILD,
   RoadSegment,
   Ruin,
   Structure,
@@ -30,10 +40,10 @@ import type {
   RuinPartsFn,
   StructurePartsFn,
 } from './env';
-import { loadReservations, saveReservations, setFootprintBlocked } from './env';
+import { footprintCells, loadReservations, saveReservations, setFootprintBlocked } from './env';
 import { finishDemolition, startSite } from './lifecycle';
 import { endProjectOfSegment, registerRoads } from './roads';
-import { buildBlocker, deliveredAllowed, spawnRuin, spawnStructure } from './spawn';
+import { buildBlocker, deliveredAllowed, spawnBlueprint, spawnRuin, spawnStructure } from './spawn';
 import { Salvage } from './components';
 import { registerConstructionViews } from './views';
 
@@ -49,7 +59,13 @@ export interface ConstructionOptions {
   // Injected observer visibility filter for the structures channel
   // (vision wires it); default all-visible.
   visible?: VisibilityQuery;
+  // Injected observer explored query (vision wires it); default all-explored.
+  explored?: VisibilityQuery;
+  // Injected observer remembered non-own occupancy (vision wires it).
+  rememberedOccupied?: VisibilityQuery;
   starts?: readonly FactionStart[];
+  // Initial neutral ruins (unowned capture structures present from match start).
+  neutralRuins?: readonly { kind: number; x: number; y: number }[];
 }
 
 export function createConstructionModule(
@@ -80,6 +96,11 @@ export function createConstructionModule(
         nextProjectId: 1,
         segmentParts: options.segmentParts ?? [],
         ruinParts: options.ruinParts ?? [],
+        ...(options.visible !== undefined ? { visible: options.visible } : {}),
+        ...(options.explored !== undefined ? { explored: options.explored } : {}),
+        ...(options.rememberedOccupied !== undefined
+          ? { rememberedOccupied: options.rememberedOccupied }
+          : {}),
       };
       env.reservations.clear();
       env.projects.clear();
@@ -98,12 +119,11 @@ export function createConstructionModule(
         (ctx, id) => ctx.has(Structure, id) && !ctx.has(UnderConstruction, id),
       );
 
-      // Per-tick bookkeeping: commands run before systems in the command
-      // phase, so this clear lands after the tick's commands and the set
-      // only ever covers one tick's cancel batches.
+      // Per-tick bookkeeping: cleared in capture_fog (after cleanup) so
+      // same-tick Cancel -> Place and Cancel + combat death read pendingDemolish.
       builder.system({
         id: 'frontline_td:construction.tick_state',
-        phase: 'command',
+        phase: 'capture_fog',
         run() {
           env.pendingDemolish.clear();
         },
@@ -118,7 +138,7 @@ export function createConstructionModule(
 
       // Start structures spawn complete before units' onStart (the app
       // installs construction first); they block their footprints so the
-      // unit spiral skips those cells.
+      // unit spiral skips those cells. Initial neutral ruins block too.
       builder.onStart((ctx) => {
         for (const start of options.starts ?? []) {
           for (const s of start.structures ?? []) {
@@ -128,6 +148,12 @@ export function createConstructionModule(
             }
           }
         }
+        for (const ruin of options.neutralRuins ?? []) {
+          const kind = db.structures.byIndex(ruin.kind);
+          if (kind !== undefined && kind.capture !== undefined) {
+            spawnRuin(env, ctx, kind, ruin.x, ruin.y);
+          }
+        }
       });
 
       // Every tick: build progress capped by delivered materials;
@@ -135,7 +161,7 @@ export function createConstructionModule(
       builder.system({
         id: 'frontline_td:construction.progress',
         phase: 'construction',
-        emits: [ConstructionCompleted],
+        emits: [ConstructionCompleted, HealIntent],
         run(ctx) {
           const cons = ctx.write(env.constructionW);
           const consR = ctx.read(Construction);
@@ -147,9 +173,22 @@ export function createConstructionModule(
             }
             const stepWork = ctx.stat(BuildSpeed, id as EntityId, MILLI);
             if ((consR.mode[id] ?? 0) === MODE_BUILD) {
+              const prev = consR.progress[id] ?? 0;
               const allowed = deliveredAllowed(ctx, id, total);
-              const next = Math.min((consR.progress[id] ?? 0) + stepWork, allowed);
+              const next = Math.min(prev + stepWork, allowed);
               cons.progress[id] = next;
+              const startHpBp = consR.startHpBp[id] ?? SITE_START_HP_BP;
+              const remainBp = 10000 - startHpBp;
+              if (next > prev && total > 0 && remainBp > 0) {
+                const totalBig = BigInt(total);
+                const remainBig = BigInt(remainBp);
+                const fromBp = startHpBp + Number((remainBig * BigInt(prev)) / totalBig);
+                const toBp =
+                  next >= total ? 10000 : startHpBp + Number((remainBig * BigInt(next)) / totalBig);
+                if (toBp > fromBp) {
+                  ctx.emit(HealIntent, { target: Number(handle), fromBp, toBp });
+                }
+              }
               if (next >= total) {
                 ctx.removeComponent(env.ucW, handle);
                 ctx.removeComponent(env.constructionW, handle);
@@ -187,6 +226,7 @@ export function createConstructionModule(
           const bp = ctx.read(Blueprint);
           const waiting = ctx.query([Blueprint]).filter((id) => (bp.activated[id] ?? 0) === 1);
           waiting.sort((a, b) => (bp.orderTick[a] ?? 0) - (bp.orderTick[b] ?? 0) || a - b);
+          const bpW = waiting.length > 0 ? ctx.write(env.blueprintW) : null;
           for (const id of waiting) {
             const kind = db.structures.byIndex(bp.kind[id] ?? 0);
             const handle = ctx.handleOf(id as EntityId);
@@ -196,11 +236,16 @@ export function createConstructionModule(
             const fac = ctx.read(Faction);
             const faction = (fac.id[id] ?? 0) as FactionId;
             if (!ctx.isUnlocked(faction, kind.requiresUnlock)) {
+              if (bpW !== null) {
+                bpW.waitingReason[id] = WAITING_LOCKED;
+              }
               continue;
             }
             const blocker = buildBlocker(env, ctx, faction, kind, bp.x[id] ?? 0, bp.y[id] ?? 0, id);
             if (blocker === null) {
               startSite(env, db, ctx, id, handle);
+            } else if (bpW !== null) {
+              bpW.waitingReason[id] = waitingReasonCode(blocker);
             }
           }
         },
@@ -233,13 +278,17 @@ export function createConstructionModule(
       // Dead structures free their footprint in the same cleanup phase,
       // before combat's despawn runs — module order fixes the structural
       // queue (despawn order is observable through entity-id reuse).
-      // Nothing else is dropped: ruins and salvage-on-death are deferred.
+      // Capture structures collapse into blocking ruins; buildable non-core
+      // structures destroyed while active/under-build leave a dormant rebuild
+      // blueprint (never when demolishing).
       builder.system({
         id: 'frontline_td:construction.free_dead',
         phase: 'cleanup',
         reads: [CombatDied],
         run(ctx) {
           const st = ctx.read(Structure);
+          const fac = ctx.read(Faction);
+          const cons = ctx.read(Construction);
           for (const p of ctx.read(CombatDied)) {
             const id = ctx.resolve(p.handle as EntityHandle);
             if (id === null) {
@@ -257,13 +306,48 @@ export function createConstructionModule(
             if (kind === undefined) {
               continue;
             }
+            const x = st.x[id] ?? 0;
+            const y = st.y[id] ?? 0;
             // Capture structures (outposts) collapse into ruins: the
             // footprint stays blocked and ownership resets to nobody.
             if (kind.capture !== undefined) {
-              spawnRuin(env, ctx, kind, st.x[id] ?? 0, st.y[id] ?? 0);
+              spawnRuin(env, ctx, kind, x, y);
               continue;
             }
-            setFootprintBlocked(env, kind, st.x[id] ?? 0, st.y[id] ?? 0, false);
+            setFootprintBlocked(env, kind, x, y, false);
+            const isDemolishing =
+              (ctx.has(Construction, id) && (cons.mode[id] ?? 0) === MODE_DEMOLISH) ||
+              env.pendingDemolish.has(id);
+            if (
+              !isDemolishing &&
+              kind.build !== undefined &&
+              kind.core !== true &&
+              ctx.has(Faction, id)
+            ) {
+              const owner = (fac.id[id] ?? 0) as FactionId;
+              const reserved = env.reservations.get(owner);
+              let reservedHits = 0;
+              if (reserved !== undefined) {
+                footprintCells(
+                  kind,
+                  x,
+                  y,
+                  (cell) => {
+                    if ((reserved.get(cell) ?? 0) !== 0) {
+                      reservedHits += 1;
+                    }
+                  },
+                  env.terrain.width,
+                );
+              }
+              if (reservedHits === 0) {
+                spawnBlueprint(env, ctx, owner, kind, x, y, {
+                  activated: 0,
+                  orderTick: 0,
+                  origin: ORIGIN_REBUILD,
+                });
+              }
+            }
           }
         },
       });
@@ -286,6 +370,7 @@ export function createConstructionModule(
               continue;
             }
             ctx.despawn(ctx.handleOf(id) as EntityHandle);
+            const costBp = kind.capture.rebuildCostBp;
             spawnStructure(
               env,
               ctx,
@@ -296,7 +381,9 @@ export function createConstructionModule(
               'site',
               {
                 totalTicks: kind.capture.rebuildTicks,
-                freeSite: true,
+                freeSite: costBp === 0,
+                ...(costBp > 0 ? { costScaleBp: costBp } : {}),
+                startHpBp: kind.capture.rebuildStartHpBp,
               },
             );
           }

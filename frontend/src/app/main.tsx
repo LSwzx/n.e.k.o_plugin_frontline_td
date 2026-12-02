@@ -3,6 +3,7 @@ import '../i18n';
 import '../ui/styles/tokens.css';
 import '../ui/styles/base.css';
 import { useCameraStore } from '../client/camera-store';
+import { cursorState } from '../client/cursor';
 import { getCapture } from '../client/capture-mode';
 import { makeIsHostile } from '../client/hostility';
 import { IntentContext } from '../client/intent';
@@ -96,7 +97,14 @@ function boot(): void {
     },
   });
 
-  installKeyboard(window, () => useInteractionStore.getState().mode, router.dispatch);
+  installKeyboard(
+    window,
+    () => useInteractionStore.getState().mode,
+    router.dispatch,
+    (held) => {
+      cursorState.setShift(held);
+    },
+  );
   installPanTracking(window, panTracker);
   // Auto-pause when the tab hides; never auto-resumes (M3 E5).
   installVisibilityPause(document, () => {

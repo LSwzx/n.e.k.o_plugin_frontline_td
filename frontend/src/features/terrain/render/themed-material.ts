@@ -11,6 +11,8 @@ import { GLSL_COVER, type CoverUniforms } from '../../../render/cover-uniforms';
 import { GLSL_FOG, GLSL_GRID_LINE, GLSL_NOISE, type FogUniforms } from '../../../render/shaders';
 import type { RenderVisual } from '../../../render/theme/index';
 
+export const HEIGHT_RAMP_LEVELS = 3;
+
 export interface ThemedTerrainParams {
   heightMin: number;
   heightMax: number;
@@ -342,11 +344,14 @@ export function createThemedTerrainMaterial(
           float inBounds = step(0.0, vTerWorld.x) * step(vTerWorld.x, uMapSize.x)
             * step(0.0, vTerWorld.z) * step(vTerWorld.z, uMapSize.y);
           float flatMask = smoothstep(0.35, 0.75, vTerNormal.y);
+          // Hide grid lines inside unexplored fog while keeping visible & explored cells readable.
+          float gridFogG = texture2D(uFtdFogMap, vTerWorld.xz / uFtdFogMapSize).g;
+          float gridFogVis = 1.0 - smoothstep(0.55, 0.80, gridFogG);
           float gridAlpha = clamp(
             max(cellLine * 0.65, secLine * 1.15) * flatMask * uGridOverlayOpacity,
             0.0,
             1.0
-          ) * inBounds;
+          ) * inBounds * gridFogVis;
           gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.55, 0.78, 0.96), gridAlpha);
         }
         // Both scene.fog and ftdFogApply run in Linear working space
@@ -355,6 +360,6 @@ export function createThemedTerrainMaterial(
         gl_FragColor.rgb = ftdFogApply(gl_FragColor.rgb, vTerWorld.xz, vFtdFogDist);`,
       );
   };
-  mat.customProgramCacheKey = () => 'themed-terrain-fog-cover-surface-v7';
+  mat.customProgramCacheKey = () => 'themed-terrain-fog-cover-surface-v8';
   return { material: mat, uniforms };
 }

@@ -8,19 +8,26 @@ import { proto01 } from '../../../content/frontline_td/maps/proto_01';
 import {
   StructuresChannel,
   STATE_BLUEPRINT,
+  STATE_DEMOLISHING,
   STATE_OPERATIONAL,
   STATE_RUIN,
+  STATE_SITE,
   type ConstructionStructures,
 } from '../protocol';
 import { checkFootprint, checkRange } from './index';
 import { SERVICE_LAYER_ID } from '../../logistics/protocol';
-import { VisionMemoryChannel, type VisionMemory } from '../../vision/protocol';
+import {
+  VISION_STATE_LAYER_ID,
+  VisionMemoryChannel,
+  type VisionMemory,
+} from '../../vision/protocol';
 import {
   TERRAIN_BLOCKED_LAYER_ID,
   TERRAIN_HEIGHT_LAYER_ID,
   TERRAIN_SURFACE_LAYER_ID,
 } from '../../terrain/protocol';
-import { makePlacementView } from './placement-view';
+import { DenseUnitsChannel, type DenseUnits } from '../../units/protocol';
+import { evaluateFootprintCells, hasUnitsInFootprint, makePlacementView } from './placement-view';
 
 const db = loadContent();
 const mapOrUndef = db.maps.byId(proto01.id);
@@ -253,5 +260,203 @@ describe('hostile exclusion zones (M5)', () => {
       OBSERVER,
     );
     expect(clear.excluded(21, 41)).toBe(false);
+  });
+});
+
+describe('hasUnitsInFootprint & evaluateFootprintCells', () => {
+  it('detects units inside a footprint rect cleanly', () => {
+    const units: DenseUnits = {
+      handles: Float64Array.from([1]),
+      x: Float32Array.from([21.2]),
+      y: Float32Array.from([41.8]),
+      kind: Uint16Array.from([0]),
+      faction: Uint16Array.from([OBSERVER]),
+      moving: Uint8Array.from([0]),
+      hpBp: Uint16Array.from([10000]),
+      energyBp: Uint16Array.from([10000]),
+    };
+    const snap = snapshotWith({ channels: { [DenseUnitsChannel.id]: units } });
+    expect(hasUnitsInFootprint(snap, 20, 40, 2, 2)).toBe(true);
+    expect(hasUnitsInFootprint(snap, 20, 40, 1, 1)).toBe(false);
+    expect(hasUnitsInFootprint(null, 20, 40, 2, 2)).toBe(false);
+  });
+
+  it('marks only blocked or unit-occupied cells invalid while preserving valid sibling cells', () => {
+    const blocked = new Uint8Array(W * H);
+    blocked[40 * W + 21] = 1; // cell (1, 0) in 2x2 at (20, 40)
+    const units: DenseUnits = {
+      handles: Float64Array.from([1]),
+      x: Float32Array.from([20.5]),
+      y: Float32Array.from([41.5]), // cell (0, 1)
+      kind: Uint16Array.from([0]),
+      faction: Uint16Array.from([OBSERVER]),
+      moving: Uint8Array.from([0]),
+      hpBp: Uint16Array.from([10000]),
+      energyBp: Uint16Array.from([10000]),
+    };
+    const snap = snapshotWith({
+      layers: { [TERRAIN_BLOCKED_LAYER_ID]: blocked },
+      channels: { [DenseUnitsChannel.id]: units },
+    });
+    const view = makePlacementView(db, map, snap, OBSERVER);
+    const out = new Uint8Array(4);
+
+    // Direct mode: cell (1,0) blocked (0) and cell (0,1) unit-occupied (2) -> [1, 0, 2, 1].
+    const n1 = evaluateFootprintCells(
+      depotRule,
+      20,
+      40,
+      view,
+      snap,
+      { blueprint: false, unlocked: true, rangeOk: true },
+      out,
+    );
+    expect(n1).toBe(4);
+    expect([...out]).toEqual([1, 0, 2, 1]);
+
+    // Blueprint mode ignores units_in_way -> [1, 0, 1, 1].
+    evaluateFootprintCells(
+      depotRule,
+      20,
+      40,
+      view,
+      snap,
+      { blueprint: true, unlocked: true, rangeOk: false },
+      out,
+    );
+    expect([...out]).toEqual([1, 0, 1, 1]);
+
+    // Range failure or lock condemns all cells.
+    evaluateFootprintCells(
+      depotRule,
+      20,
+      40,
+      view,
+      snap,
+      { blueprint: false, unlocked: true, rangeOk: false },
+      out,
+    );
+    expect([...out]).toEqual([0, 0, 0, 0]);
+  });
+
+  it('prevents fog-of-war probing via TERRAIN_BLOCKED_LAYER_ID and rejects unexplored before deposit', () => {
+    const blocked = new Uint8Array(W * H);
+    blocked[40 * W + 20] = 1; // Unseen enemy structure on raw blocked overlay
+    const vision = new Uint8Array(W * H);
+    // Mark (20,40) explored fog (=1), leave (7,47) ore deposit unexplored (=0).
+    vision[40 * W + 20] = 1;
+    vision[40 * W + 21] = 1;
+    vision[41 * W + 20] = 1;
+    vision[41 * W + 21] = 1;
+
+    const fogView = makePlacementView(
+      db,
+      map,
+      snapshotWith({
+        layers: {
+          [TERRAIN_BLOCKED_LAYER_ID]: blocked,
+          [`${VISION_STATE_LAYER_ID}#${OBSERVER}`]: vision,
+        },
+      }),
+      OBSERVER,
+    );
+
+    // Black fog on ore deposit returns 'unexplored' without leaking deposit existence.
+    const minerRule = {
+      w: MINER.footprint.w,
+      h: MINER.footprint.h,
+      node: false,
+      connect: 0,
+      requiresDeposit: MINER.requiresDeposit ?? -1,
+    };
+    expect(checkFootprint(minerRule, 6, 46, fogView)).toBe('unexplored');
+
+    // Explored fog ignores raw unfiltered blocked layer unless known in VisionMemoryChannel.
+    expect(checkFootprint(depotRule, 20, 40, fogView)).toBe('ok');
+    // Direct build in explored fog requires active vision.
+    expect(checkRange(depotRule, 20, 40, fogView)).toBe('no_vision');
+  });
+
+  it('allows blueprint placement over own STATE_DEMOLISHING structures', () => {
+    const demolishing = structures({
+      kind: [DEPOT.index],
+      x: [20],
+      y: [40],
+      faction: [OBSERVER],
+      state: [STATE_DEMOLISHING],
+    });
+    const vision = new Uint8Array(W * H).fill(2);
+    const snap = snapshotWith({
+      channels: { [StructuresChannel.id]: demolishing },
+      layers: { [`${VISION_STATE_LAYER_ID}#${OBSERVER}`]: vision },
+    });
+    const bpView = makePlacementView(db, map, snap, OBSERVER, undefined, undefined, {
+      blueprint: true,
+    });
+    const directView = makePlacementView(db, map, snap, OBSERVER, undefined, undefined, {
+      blueprint: false,
+    });
+    expect(checkFootprint(depotRule, 20, 40, bpView)).toBe('ok');
+    expect(checkFootprint(depotRule, 20, 40, directView)).toBe('occupied');
+  });
+
+  it('exempts freed pre-completion handles both with and without vision layer and hides unexplored anchor elevation', () => {
+    const siteChannel = structures({
+      kind: [DEPOT.index],
+      x: [20],
+      y: [40],
+      faction: [OBSERVER],
+      state: [STATE_SITE],
+    });
+    const handle = siteChannel.handles[0] ?? 0;
+    const blocked = new Uint8Array(W * H);
+    for (let dy = 0; dy < DEPOT.footprint.h; dy++) {
+      for (let dx = 0; dx < DEPOT.footprint.w; dx++) {
+        blocked[(40 + dy) * W + (20 + dx)] = 1;
+      }
+    }
+    const noVisionView = makePlacementView(
+      db,
+      map,
+      snapshotWith({
+        channels: { [StructuresChannel.id]: siteChannel },
+        layers: { [TERRAIN_BLOCKED_LAYER_ID]: blocked },
+      }),
+      OBSERVER,
+      undefined,
+      undefined,
+      { freedHandles: new Set([handle]) },
+    );
+    expect(checkFootprint(depotRule, 20, 40, noVisionView)).toBe('ok');
+
+    // Black-fog elevation leak guard: when cell (0,0) of a 2x2 is unexplored (vision=0)
+    // and (1,1) is explored (vision=1) at a DIFFERENT height, evaluateFootprintCells does
+    // not use the unexplored cell's height as anchorH.
+    const heights = new Uint8Array(W * H);
+    heights[41 * W + 21] = 2; // explored (21,41) has height 2 vs (20,40) height 0
+    const vision = new Uint8Array(W * H);
+    vision[41 * W + 21] = 1; // only (21,41) explored
+    const fogBorderView = makePlacementView(
+      db,
+      map,
+      snapshotWith({
+        layers: {
+          [TERRAIN_HEIGHT_LAYER_ID]: heights,
+          [`${VISION_STATE_LAYER_ID}#${OBSERVER}`]: vision,
+        },
+      }),
+      OBSERVER,
+    );
+    const out = new Uint8Array(4);
+    evaluateFootprintCells(
+      depotRule,
+      20,
+      40,
+      fogBorderView,
+      null,
+      { blueprint: true, unlocked: true, rangeOk: true },
+      out,
+    );
+    expect([...out]).toEqual([0, 0, 0, 1]);
   });
 });

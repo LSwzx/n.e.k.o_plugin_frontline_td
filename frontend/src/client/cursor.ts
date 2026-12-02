@@ -14,6 +14,7 @@ export interface ScreenCursor {
 
 const groundPoint: GroundCursor = { x: 0, y: 0, valid: false };
 const screenPoint: ScreenCursor = { x: 0, y: 0 };
+let shiftHeld = false;
 const groundListeners = new Set<() => void>();
 
 function notifyGround(): void {
@@ -30,6 +31,16 @@ export const cursorState = {
   },
   screen(): Readonly<ScreenCursor> {
     return screenPoint;
+  },
+  shift(): boolean {
+    return shiftHeld;
+  },
+  setShift(held: boolean): void {
+    if (shiftHeld === held) {
+      return;
+    }
+    shiftHeld = held;
+    notifyGround();
   },
   setGround(point: { x: number; y: number } | null): void {
     if (point === null) {
@@ -64,10 +75,11 @@ export const cursorState = {
     screenPoint.y = y;
   },
   reset(): void {
-    const changed = groundPoint.valid || groundPoint.x !== 0 || groundPoint.y !== 0;
+    const changed = groundPoint.valid || groundPoint.x !== 0 || groundPoint.y !== 0 || shiftHeld;
     groundPoint.x = 0;
     groundPoint.y = 0;
     groundPoint.valid = false;
+    shiftHeld = false;
     screenPoint.x = 0;
     screenPoint.y = 0;
     if (changed) {

@@ -112,6 +112,8 @@ describe('units inspector subjects', () => {
     expect(view).toEqual({
       kind: 'multi_own',
       count: 5,
+      hasDormantBlueprint: false,
+      hasWaitingBlueprint: false,
       breakdown: [
         { category: 'structure', contentId: DEPOT.id, count: 2 },
         { category: 'unit', contentId: ROBOT.id, count: 2 },

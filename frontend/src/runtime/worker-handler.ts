@@ -222,6 +222,9 @@ export function createWorkerHandler(options: WorkerHandlerOptions): {
           }
           try {
             host.setSpeedIndex(message.index);
+            const nowMs = now();
+            lastStatsPost = nowMs;
+            post({ kind: 'stats', stats: host.stats(nowMs) });
           } catch (error) {
             postError(error instanceof Error ? error.message : String(error));
           }
@@ -232,6 +235,11 @@ export function createWorkerHandler(options: WorkerHandlerOptions): {
             return;
           }
           host.togglePause();
+          {
+            const nowMs = now();
+            lastStatsPost = nowMs;
+            post({ kind: 'stats', stats: host.stats(nowMs) });
+          }
           return;
         case 'inspect':
           inspectHandle = message.handle;

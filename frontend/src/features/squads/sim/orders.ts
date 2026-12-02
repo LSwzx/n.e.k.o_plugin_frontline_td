@@ -58,6 +58,19 @@ function centroid(ctx: SystemContext, ids: readonly number[]): { x: number; y: n
   return { x: x / n, y: y / n };
 }
 
+// Immobilized units stranded outside live resupply coverage cannot recover on
+// their own under hard-stop blackout (ADR 0068). Isolating them prevents one
+// stranded unit from locking a multi-unit squad in `resupplying` or skewing
+// centroid arrival checks while still letting it rejoin if coverage reaches it.
+function isStrandedMember(
+  ctx: SystemContext,
+  deps: SquadsDeps,
+  faction: FactionId,
+  m: FormationMemberInfo,
+): boolean {
+  return m.speed <= 0 && !deps.logistics.resupplyCovered(ctx, faction, m.x, m.y);
+}
+
 // Move-intent dedupe for engaging fallback moves.
 function needsMove(ctx: SystemContext, ids: readonly number[], px: number, py: number): boolean {
   const pos = ctx.read(Position);
@@ -102,8 +115,15 @@ export function updateSquad(
   const ids = squad.members
     .map((h) => ctx.resolve(h as EntityHandle))
     .filter((id): id is EntityId => id !== null);
-  const c = centroid(ctx, ids);
   const memberInfos = collectMemberInfos(ctx, deps, ids);
+  const squadFaction = squad.faction as FactionId;
+  const mobileInfos = memberInfos.filter((m) => !isStrandedMember(ctx, deps, squadFaction, m));
+  const activeInfos = mobileInfos.length > 0 ? mobileInfos : memberInfos;
+  const activeIds =
+    mobileInfos.length > 0 && mobileInfos.length < memberInfos.length
+      ? activeInfos.map((m) => m.id)
+      : ids;
+  const c = centroid(ctx, activeIds);
 
   // Gather launch is a scheduled order transition: it fires before
   // resupply so a drained squad still launches on time.
@@ -129,7 +149,7 @@ export function updateSquad(
 
   // Resupply: squads with batteries retreat to the nearest own
   // covered cell while their mean energy is below the threshold.
-  const bp = meanEnergyBp(ctx, ids, deps.energyCargo);
+  const bp = meanEnergyBp(ctx, activeIds, deps.energyCargo);
   if (bp !== null && squad.phase === 'resupplying' && bp >= RESUPPLY_RETURN_BP) {
     squad.phase = 'returning';
   } else if (bp !== null && bp < RESUPPLY_LEAVE_BP && squad.phase !== 'resupplying') {
@@ -139,10 +159,10 @@ export function updateSquad(
     releaseGuideIfActive(ctx, squad);
     // Re-evaluated every update: coverage can appear later, and
     // the nearest covered cell shifts as the squad moves.
-    const moveCls = ids[0] !== undefined ? (mover.cls[ids[0]] ?? 0) : undefined;
+    const moveCls = activeIds[0] !== undefined ? (mover.cls[activeIds[0]] ?? 0) : undefined;
     const cell = nearestCovered(ctx, deps, squad.faction as FactionId, c.x, c.y, moveCls);
     if (cell !== null) {
-      ensureSquadSlotsAndEmitMove(ctx, deps, squad, memberInfos, c, cell.x, cell.y);
+      ensureSquadSlotsAndEmitMove(ctx, deps, squad, activeInfos, c, cell.x, cell.y);
     }
     return;
   }
@@ -155,8 +175,8 @@ export function updateSquad(
       squad.phase = 'moving';
     }
     if (distance(0, 0, order.x - c.x, order.y - c.y) > ARRIVE_DIST) {
-      ensureSquadSlotsAndEmitMove(ctx, deps, squad, memberInfos, c, order.x, order.y);
-      emitTransitGuide(ctx, deps, squad, memberInfos, c, order.x, order.y);
+      ensureSquadSlotsAndEmitMove(ctx, deps, squad, activeInfos, c, order.x, order.y);
+      emitTransitGuide(ctx, deps, squad, activeInfos, c, order.x, order.y);
     } else {
       squad.phase = 'holding';
       releaseGuideIfActive(ctx, squad);
@@ -204,13 +224,13 @@ export function updateSquad(
     const hy = pos.y[hostile] ?? 0;
     squad.phase = 'engaging';
     const infoById = new Map<EntityId, FormationMemberInfo>();
-    for (const m of memberInfos) {
+    for (const m of activeInfos) {
       infoById.set(m.id, m);
     }
     // Engage split: members in weapon range stop, the rest move.
     const stop: EntityId[] = [];
     const move: EntityId[] = [];
-    for (const id of ids) {
+    for (const id of activeIds) {
       // Same reach test combat fires with (range minus target radius).
       (deps.combat.inWeaponReach(ctx, id) ? stop : move).push(id);
     }
@@ -302,8 +322,8 @@ export function updateSquad(
     // Re-check the original goal's reachability in O(1) via component
     // connectivity — a route walled off mid-advance must still be caught
     // without allocating or solving a probe GoalField.
-    const cls = mover.cls[ids[0] ?? 0] ?? 0;
-    const probeTier = squadGoalTier(memberInfos);
+    const cls = mover.cls[activeIds[0] ?? 0] ?? 0;
+    const probeTier = squadGoalTier(activeInfos);
     const reachable = isGoalReachableWithFallback(
       deps.terrain,
       deps.pathing,
@@ -311,7 +331,7 @@ export function updateSquad(
       probeTier,
       goalX,
       goalY,
-      memberInfos,
+      activeInfos,
       c,
     );
     if (reachable) {
@@ -323,13 +343,13 @@ export function updateSquad(
         ctx,
         deps,
         squad,
-        memberInfos,
+        activeInfos,
         c,
         goalX,
         goalY,
         wasEngaging,
       );
-      emitTransitGuide(ctx, deps, squad, memberInfos, c, goalX, goalY);
+      emitTransitGuide(ctx, deps, squad, activeInfos, c, goalX, goalY);
     } else if (squad.retarget === undefined || ctx.tick - squad.retarget >= RETARGET_PERIOD) {
       // Blocked route: retarget to the nearest reachable hostile
       // structure, at most once per RETARGET_PERIOD. The squad keeps
@@ -356,17 +376,17 @@ export function updateSquad(
           ctx,
           deps,
           squad,
-          memberInfos,
+          activeInfos,
           c,
           next.x,
           next.y,
           wasEngaging,
         );
-        emitTransitGuide(ctx, deps, squad, memberInfos, c, next.x, next.y);
+        emitTransitGuide(ctx, deps, squad, activeInfos, c, next.x, next.y);
       }
     }
   } else if (order.kind === 'guard') {
-    const far = ids.some(
+    const far = activeIds.some(
       (id) => distance(0, 0, (pos.x[id] ?? 0) - order.x, (pos.y[id] ?? 0) - order.y) > order.radius,
     );
     if (far || squad.phase === 'returning' || wasEngaging) {
@@ -376,13 +396,13 @@ export function updateSquad(
           ctx,
           deps,
           squad,
-          memberInfos,
+          activeInfos,
           c,
           order.x,
           order.y,
           wasEngaging,
         );
-        emitTransitGuide(ctx, deps, squad, memberInfos, c, order.x, order.y);
+        emitTransitGuide(ctx, deps, squad, activeInfos, c, order.x, order.y);
       } else {
         squad.phase = 'holding';
         releaseGuideIfActive(ctx, squad);
@@ -404,7 +424,7 @@ export function updateSquad(
   for (const s of squad.slots ?? []) {
     slotByHandle.set(s.handle, s);
   }
-  const hasUnassignedStray = memberInfos.some(
+  const hasUnassignedStray = activeInfos.some(
     (m) =>
       !movedHandles.has(m.handle) &&
       distance(0, 0, m.x - c.x, m.y - c.y) > STRAY_DIST &&
@@ -417,7 +437,7 @@ export function updateSquad(
       ctx,
       deps,
       squad,
-      memberInfos,
+      activeInfos,
       c,
       goalTargetX,
       goalTargetY,
@@ -430,7 +450,7 @@ export function updateSquad(
       slotByHandle.set(s.handle, s);
     }
   }
-  const strays = memberInfos.filter(
+  const strays = activeInfos.filter(
     (m) => !movedHandles.has(m.handle) && distance(0, 0, m.x - c.x, m.y - c.y) > STRAY_DIST,
   );
   if (strays.length > 0) {

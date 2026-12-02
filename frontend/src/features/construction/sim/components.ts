@@ -15,11 +15,16 @@ export const MODE_BUILD = 0;
 export const MODE_DEMOLISH = 1;
 
 // Build/demolish progress in milli-work (1000 per baseline tick).
+// `startHpBp` remembers the site's initial HP fraction so HealIntent scales cleanly to 100%.
 export const Construction = defineComponent('frontline_td:construction_progress', {
   progress: 'u32',
   total: 'u32',
   mode: 'u8',
+  startHpBp: 'u16',
 });
+
+export const ORIGIN_MANUAL = 0;
+export const ORIGIN_REBUILD = 1;
 
 // A reserved blueprint: Faction + Blueprint only (no InWorld/Position),
 // invisible to other factions and to every system but construction.
@@ -29,6 +34,8 @@ export const Blueprint = defineComponent('frontline_td:blueprint', {
   y: 'u16',
   activated: 'u8',
   orderTick: 'u32',
+  origin: 'u8',
+  waitingReason: 'u8',
 });
 
 // Refund pile shipped home through logistics export slots.

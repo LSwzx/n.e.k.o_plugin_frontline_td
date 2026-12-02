@@ -4,7 +4,7 @@
 import type { ResolvedStructure } from '../../../content/index';
 import type { EntityHandle, EntityId, FactionId } from '../../../core/index';
 import { MILLI, handleId } from '../../../core/index';
-import type { SpawnInit, SystemContext } from '../../../kernel/index';
+import type { SpawnInit, SystemContext, VisibilityQuery } from '../../../kernel/index';
 import { Faction, InWorld, SubjectTags, UnderConstruction } from '../../../kernel/index';
 import {
   CARGO_SLOTS,
@@ -15,12 +15,23 @@ import {
 } from '../../logistics/sim/index';
 import { SLOT_SITE } from '../../logistics/protocol';
 import { Mover, Position } from '../../movement/sim/index';
-import { BuildCost } from '../protocol';
-import { Blueprint, Construction, Core, MODE_BUILD, Ruin, Salvage, Structure } from './components';
+import { SITE_START_HP_BP } from '../../combat/protocol';
+import { BuildCost, WAITING_NONE } from '../protocol';
+import {
+  Blueprint,
+  Construction,
+  Core,
+  MODE_BUILD,
+  ORIGIN_MANUAL,
+  Ruin,
+  Salvage,
+  Structure,
+} from './components';
 import type { ConstructionEnv } from './env';
 import {
   footprintCells,
   freeReservation,
+  ownStructureAt,
   placementRule,
   placementView,
   setFootprintBlocked,
@@ -40,23 +51,31 @@ export function spawnStructure(
   x: number,
   y: number,
   phase: StructurePhase,
-  // Optional overrides: capture rebuilds supply rebuildTicks and freeSite: true
-  // because captured ruins rebuild with zero material cost.
-  opts?: { totalTicks?: number; freeSite?: boolean },
+  // Optional overrides: capture rebuilds supply rebuildTicks, freeSite / costScaleBp,
+  // and startHpBp because captured ruins can spawn tougher half-built sites.
+  opts?: { totalTicks?: number; freeSite?: boolean; costScaleBp?: number; startHpBp?: number },
 ): EntityHandle {
   const paidCostBp =
-    opts?.freeSite === true ? 0 : ctx.factionStat(faction, BuildCost, 10000, kind.tags);
+    opts?.freeSite === true
+      ? 0
+      : opts?.costScaleBp !== undefined
+        ? opts.costScaleBp
+        : ctx.factionStat(faction, BuildCost, 10000, kind.tags);
   const siteTicks = Math.max(1, opts?.totalTicks ?? kind.build?.timeTicks ?? 1);
   const total = Math.min(2_000_000_000, siteTicks * MILLI);
+  const startHpBp = opts?.startHpBp ?? SITE_START_HP_BP;
   const init: SpawnInit = [
     [Faction, { id: faction }],
     [InWorld],
     [SubjectTags, { id: ctx.internTags(kind.tags) }],
     [Structure, { kind: kind.index, x, y, paidCostBp }],
-    ...env.parts.flatMap((p) => p(kind, x, y, phase, ctx.tick, paidCostBp)),
+    ...env.parts.flatMap((p) => p(kind, x, y, phase, ctx.tick, paidCostBp, startHpBp)),
     ...(phase === 'complete' && kind.core === true ? ([[Core]] as const) : []),
     ...(phase === 'site'
-      ? ([[UnderConstruction], [Construction, { progress: 0, total, mode: MODE_BUILD }]] as const)
+      ? ([
+          [UnderConstruction],
+          [Construction, { progress: 0, total, mode: MODE_BUILD, startHpBp }],
+        ] as const)
       : []),
   ];
   const handle = ctx.spawn(init);
@@ -64,10 +83,10 @@ export function spawnStructure(
   return handle;
 }
 
-// Spawn a ruin over the footprint of a destroyed capture structure:
+// Spawn a ruin over the footprint of a capture structure:
 // Structure + InWorld + Ruin tag + capture's injected parts; no Faction
-// (ownership is only established by rebuilding). The footprint stays
-// blocked — free_dead never unblocks it.
+// (ownership is only established by rebuilding). The footprint is
+// immediately marked blocked (handles both dead outposts and initial neutral ruins).
 export function spawnRuin(
   env: ConstructionEnv,
   ctx: SystemContext,
@@ -75,13 +94,15 @@ export function spawnRuin(
   x: number,
   y: number,
 ): EntityHandle {
-  return ctx.spawn([
+  const handle = ctx.spawn([
     [InWorld],
     [Structure, { kind: kind.index, x, y, paidCostBp: 0 }],
     [Ruin],
     [Position, { x: x + kind.footprint.w / 2, y: y + kind.footprint.h / 2 }],
     ...env.ruinParts.flatMap((p) => p(kind, x, y)),
   ]);
+  setFootprintBlocked(env, kind, x, y, true);
+  return handle;
 }
 
 // Spawn a blueprint (Faction + SubjectTags + Blueprint) and reserve its cells.
@@ -92,11 +113,23 @@ export function spawnBlueprint(
   kind: ResolvedStructure,
   x: number,
   y: number,
+  opts?: { activated?: number; orderTick?: number; origin?: number; waitingReason?: number },
 ): EntityHandle {
   const handle = ctx.spawn([
     [Faction, { id: faction }],
     [SubjectTags, { id: ctx.internTags(kind.tags) }],
-    [Blueprint, { kind: kind.index, x, y, activated: 0, orderTick: 0 }],
+    [
+      Blueprint,
+      {
+        kind: kind.index,
+        x,
+        y,
+        activated: opts?.activated ?? 0,
+        orderTick: opts?.orderTick ?? 0,
+        origin: opts?.origin ?? ORIGIN_MANUAL,
+        waitingReason: opts?.waitingReason ?? WAITING_NONE,
+      },
+    ],
   ]);
   const id = handleId(handle);
   let map = env.reservations.get(faction);
@@ -130,6 +163,8 @@ export function moversInside(
 }
 
 export type WaitingReason =
+  | 'unexplored'
+  | 'no_vision'
   | 'not_covered'
   | 'not_connected'
   | 'hostile_zone'
@@ -138,6 +173,134 @@ export type WaitingReason =
   | 'units_in_way'
   | 'terrain'
   | null;
+
+export function visibleRect(
+  visible: VisibilityQuery,
+  ctx: SystemContext,
+  observer: FactionId,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+): boolean {
+  for (let cy = y; cy < y + h; cy++) {
+    for (let cx = x; cx < x + w; cx++) {
+      if (visible(ctx, observer, cx, cy)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function allVisibleRect(
+  visible: VisibilityQuery,
+  ctx: SystemContext,
+  observer: FactionId,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+): boolean {
+  for (let cy = y; cy < y + h; cy++) {
+    for (let cx = x; cx < x + w; cx++) {
+      if (!visible(ctx, observer, cx, cy)) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+export function visibleOrKnownOccupied(
+  env: ConstructionEnv,
+  ctx: SystemContext,
+  observer: FactionId,
+  kind: ResolvedStructure,
+  x: number,
+  y: number,
+  visible: VisibilityQuery,
+): boolean {
+  for (let dy = 0; dy < kind.footprint.h; dy++) {
+    for (let dx = 0; dx < kind.footprint.w; dx++) {
+      const cx = x + dx;
+      const cy = y + dy;
+      if (visible(ctx, observer, cx, cy)) {
+        if (env.terrain.blocked(cx, cy)) {
+          return true;
+        }
+      } else if (
+        ownStructureAt(env, ctx, observer, cx, cy, false) ||
+        (env.rememberedOccupied?.(ctx, observer, cx, cy) ?? false)
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function visibleMoverInside(
+  ctx: SystemContext,
+  observer: FactionId,
+  kind: ResolvedStructure,
+  x: number,
+  y: number,
+  visible: VisibilityQuery,
+): boolean {
+  const pos = ctx.read(Position);
+  const fac = ctx.read(Faction);
+  const x1 = x + kind.footprint.w;
+  const y1 = y + kind.footprint.h;
+  for (const id of ctx.query([Mover, Position])) {
+    const px = pos.x[id] ?? 0;
+    const py = pos.y[id] ?? 0;
+    if (px >= x && px < x1 && py >= y && py < y1) {
+      if (
+        (ctx.has(Faction, id as EntityId) && (fac.id[id] ?? 0) === observer) ||
+        visible(ctx, observer, Math.floor(px), Math.floor(py))
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+// Mask dynamic blockers in fogged footprint cells so partial-fog or out-of-sight
+// waiting blueprints never leak hidden enemy structures or units.
+export function sanitizeWaitingReason(
+  env: ConstructionEnv,
+  ctx: SystemContext,
+  observer: FactionId,
+  kind: ResolvedStructure,
+  x: number,
+  y: number,
+  rawReason: string | null,
+  visible?: VisibilityQuery,
+): string | null {
+  if (rawReason === null || visible === undefined) {
+    return rawReason;
+  }
+  if (!visibleRect(visible, ctx, observer, x, y, kind.footprint.w, kind.footprint.h)) {
+    return rawReason === 'unexplored' ? 'unexplored' : 'no_vision';
+  }
+  if (
+    rawReason === 'occupied' &&
+    !allVisibleRect(visible, ctx, observer, x, y, kind.footprint.w, kind.footprint.h) &&
+    !visibleOrKnownOccupied(env, ctx, observer, kind, x, y, visible)
+  ) {
+    return 'no_vision';
+  }
+  if (
+    rawReason === 'units_in_way' &&
+    !allVisibleRect(visible, ctx, observer, x, y, kind.footprint.w, kind.footprint.h) &&
+    !visibleMoverInside(ctx, observer, kind, x, y, visible)
+  ) {
+    return 'no_vision';
+  }
+  return rawReason;
+}
 
 // Can a build start here for this faction? Returns null when it can, or
 // the first blocking reason (footprint, then range, then movers).
@@ -155,6 +318,9 @@ export function buildBlocker(
   const view = placementView(env, ctx, faction, exceptId);
   const fc = checkFootprint(rule, x, y, view);
   if (fc !== 'ok') {
+    if (fc === 'unexplored') {
+      return 'unexplored';
+    }
     if (fc === 'occupied') {
       return 'occupied';
     }

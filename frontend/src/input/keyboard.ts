@@ -35,6 +35,9 @@ export function intentForKey(event: KeyEventLike, mode: PrimaryMode): Intent | n
   }
   const hasCtrlOrMeta = event.ctrlKey === true || event.metaKey === true;
   const hasAlt = event.altKey === true;
+  if (hasCtrlOrMeta && !hasAlt && event.shiftKey !== true && event.code === 'KeyZ') {
+    return { kind: 'pause.undo' };
+  }
   if (
     !hasCtrlOrMeta &&
     !hasAlt &&
@@ -64,16 +67,34 @@ export function installKeyboard(
   target: Pick<HTMLElement, 'addEventListener' | 'removeEventListener'>,
   getMode: () => PrimaryMode,
   dispatch: (intent: Intent) => void,
+  onShiftChange?: (held: boolean) => void,
 ): () => void {
   const handler = (event: Event): void => {
-    const intent = intentForKey(event as KeyboardEvent, getMode());
+    const ke = event as KeyboardEvent;
+    onShiftChange?.(ke.shiftKey);
+    const intent = intentForKey(ke, getMode());
     if (intent !== null) {
       event.preventDefault();
       dispatch(intent);
     }
   };
   target.addEventListener('keydown', handler);
+  if (onShiftChange === undefined) {
+    return () => {
+      target.removeEventListener('keydown', handler);
+    };
+  }
+  const onKeyUp = (event: Event): void => {
+    onShiftChange((event as KeyboardEvent).shiftKey);
+  };
+  const onBlur = (): void => {
+    onShiftChange(false);
+  };
+  target.addEventListener('keyup', onKeyUp);
+  target.addEventListener('blur', onBlur);
   return () => {
     target.removeEventListener('keydown', handler);
+    target.removeEventListener('keyup', onKeyUp);
+    target.removeEventListener('blur', onBlur);
   };
 }

@@ -2,6 +2,7 @@
 // hostile_structure, salvage and road_segment. Resolver cases and views
 // moved verbatim from client/inspect-subject.ts and the shell inspector.
 import { useTranslation } from 'react-i18next';
+import { useRuntimeStore } from '../../../client/runtime-store';
 import { localName, type ResolvedStructure } from '../../../content/index';
 import {
   MILLI,
@@ -35,11 +36,15 @@ import {
   ROAD_SEGMENT_TAGS,
   RoadWorksChannel,
   SalvageChannel,
+  STATE_WAITING,
+  STRUCT_FLAG_REBUILD,
   StructuresChannel,
   structureStateName,
+  waitingReasonName,
   type ConstructionInspection,
   type ConstructionStateName,
 } from '../protocol';
+import { usePausePlanStore } from './pause-plan';
 
 const styles = inspectorStyles;
 
@@ -51,6 +56,8 @@ export interface OwnStructureView {
   x: number;
   y: number;
   stateName: ConstructionStateName;
+  isRebuild: boolean;
+  waitingReason: string | null;
   progressBp: number;
   hpBp: number;
   maxHp: number;
@@ -111,10 +118,26 @@ function OwnStructureSubjectView({
 }) {
   const { t } = useTranslation();
   const { db, actions } = ctx;
+  const paused = useRuntimeStore((s) => s.stats?.paused === true);
+  const cancels = usePausePlanStore((s) => s.cancels);
+  const activates = usePausePlanStore((s) => s.activates);
+  const deactivates = usePausePlanStore((s) => s.deactivates);
+  const queuedCancel = paused && cancels.includes(view.handle);
+  const queuedActivate = paused && activates.includes(view.handle);
+  const queuedDeactivate = paused && deactivates.includes(view.handle);
+  const effectiveState = queuedActivate
+    ? 'waiting'
+    : queuedDeactivate
+      ? 'blueprint'
+      : view.stateName;
   const c = view.construction;
-  const showActivate = view.stateName === 'blueprint' || view.stateName === 'waiting';
+  const waitingReason =
+    effectiveState === 'waiting' && !queuedCancel ? (c?.waiting ?? view.waitingReason) : null;
+  const showActivate = effectiveState === 'blueprint' && !queuedCancel;
+  const showDeactivate = effectiveState === 'waiting' && !queuedCancel;
   const showDemolish =
     actions.canDemolish &&
+    !queuedCancel &&
     (view.stateName === 'blueprint' ||
       view.stateName === 'waiting' ||
       view.stateName === 'site' ||
@@ -124,8 +147,25 @@ function OwnStructureSubjectView({
     <>
       <div className={styles['metaRow']}>
         <span className={cx(styles['tag'], styles['tagAccent'])}>
-          {t(`state.${view.stateName}`, { defaultValue: view.stateName })}
+          {view.isRebuild && effectiveState === 'blueprint'
+            ? t('state.rebuild_blueprint', { defaultValue: effectiveState })
+            : t(`state.${effectiveState}`, { defaultValue: effectiveState })}
         </span>
+        {queuedCancel && (
+          <span className={cx(styles['tag'], styles['tagWarn'])}>
+            {t('inspector.queued_cancel')}
+          </span>
+        )}
+        {!queuedCancel && queuedActivate && (
+          <span className={cx(styles['tag'], styles['tagOk'])}>
+            {t('inspector.queued_activate')}
+          </span>
+        )}
+        {!queuedCancel && queuedDeactivate && (
+          <span className={cx(styles['tag'], styles['tagWarn'])}>
+            {t('inspector.queued_deactivate')}
+          </span>
+        )}
         <span className={styles['kvValue']}>{t('inspector.coords', { x: view.x, y: view.y })}</span>
       </div>
       {c !== null ? (
@@ -138,11 +178,11 @@ function OwnStructureSubjectView({
               valueText={`${Math.round(c.progressBp / 100)}%`}
             />
           )}
-          {c.waiting !== undefined && c.waiting !== null && c.waiting !== '' && (
+          {waitingReason !== null && waitingReason !== '' && (
             <div className={styles['warnText']}>
-              {c.waiting === 'locked'
+              {waitingReason === 'locked'
                 ? t('inspector.waiting_locked')
-                : t(`reason.${c.waiting}`, { defaultValue: c.waiting })}
+                : t(`reason.${waitingReason}`, { defaultValue: waitingReason })}
             </div>
           )}
           {c.slots?.map((slot, i) => {
@@ -160,14 +200,23 @@ function OwnStructureSubjectView({
           })}
         </div>
       ) : (
-        (view.stateName === 'site' || view.stateName === 'demolishing') && (
-          <MeterBar
-            bp={view.progressBp}
-            tone={view.stateName === 'demolishing' ? 'warn' : 'mode'}
-            label={t('inspector.progress_label')}
-            valueText={`${Math.round(view.progressBp / 100)}%`}
-          />
-        )
+        <>
+          {waitingReason !== null && waitingReason !== '' && (
+            <div className={styles['warnText']}>
+              {waitingReason === 'locked'
+                ? t('inspector.waiting_locked')
+                : t(`reason.${waitingReason}`, { defaultValue: waitingReason })}
+            </div>
+          )}
+          {(view.stateName === 'site' || view.stateName === 'demolishing') && (
+            <MeterBar
+              bp={view.progressBp}
+              tone={view.stateName === 'demolishing' ? 'warn' : 'mode'}
+              label={t('inspector.progress_label')}
+              valueText={`${Math.round(view.progressBp / 100)}%`}
+            />
+          )}
+        </>
       )}
       {view.combat !== null ? (
         <CombatSection combat={view.combat} />
@@ -183,7 +232,12 @@ function OwnStructureSubjectView({
       <ProductionSection production={view.production} db={db} />
       <LogisticsSection logistics={view.logistics} />
       <ModifiersSection modifiers={view.modifiers} />
-      <InspectorActions actions={actions} showActivate={showActivate} showDemolish={showDemolish} />
+      <InspectorActions
+        actions={actions}
+        showActivate={showActivate}
+        showDeactivate={showDeactivate}
+        showDemolish={showDemolish}
+      />
     </>
   );
 }
@@ -206,7 +260,11 @@ const ownStructure = defineInspectorSubject({
     const faction = structures.faction[i] ?? 0;
     const x = structures.x[i] ?? 0;
     const y = structures.y[i] ?? 0;
-    const stateName = structureStateName(structures.state[i] ?? 0);
+    const stateCode = structures.state[i] ?? 0;
+    const stateName = structureStateName(stateCode);
+    const isRebuild = ((structures.flags?.[i] ?? 0) & STRUCT_FLAG_REBUILD) !== 0;
+    const waitingReason =
+      stateCode === STATE_WAITING ? waitingReasonName(structures.waitingReason?.[i] ?? 0) : null;
     const progressBp = structures.progressBp[i] ?? 0;
     const hpBp = structures.hpBp[i] ?? 0;
     const maxHp =
@@ -235,6 +293,8 @@ const ownStructure = defineInspectorSubject({
       x,
       y,
       stateName,
+      isRebuild,
+      waitingReason,
       progressBp,
       hpBp,
       maxHp,

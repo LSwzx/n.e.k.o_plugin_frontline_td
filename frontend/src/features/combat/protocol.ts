@@ -63,6 +63,14 @@ export type DamagePayload = { target: number; amount: number };
 // Damage intent emitted by fire systems and resolved in combat.resolve.
 export const DamageIntent = defineIntent<DamagePayload>('frontline_td:combat.damage');
 
+// Fraction of max HP a construction site starts with before build progress heals the rest.
+export const SITE_START_HP_BP = 1000;
+
+// Heal/progress-hp gain intent emitted by construction and resolved in combat.heal.
+export type HealPayload = { target: number; fromBp: number; toBp: number };
+// Bounded proportional HP gain over [fromBp, toBp] (preserves prior combat damage).
+export const HealIntent = defineIntent<HealPayload>('frontline_td:combat.heal');
+
 // Instant shot tracer endpoints and entity handles.
 export type ShotPayload = {
   from: number;

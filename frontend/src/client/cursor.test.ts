@@ -27,4 +27,21 @@ describe('cursorState.subscribeGround', () => {
     unsubB();
     unsubC();
   });
+
+  it('tracks shift state transitions and notifies subscribers until reset', () => {
+    let calls = 0;
+    const unsub = cursorState.subscribeGround(() => {
+      calls += 1;
+    });
+    expect(cursorState.shift()).toBe(false);
+    cursorState.setShift(true);
+    expect(cursorState.shift()).toBe(true);
+    expect(calls).toBe(1);
+    cursorState.setShift(true);
+    expect(calls).toBe(1);
+    cursorState.reset();
+    expect(cursorState.shift()).toBe(false);
+    expect(calls).toBe(2);
+    unsub();
+  });
 });

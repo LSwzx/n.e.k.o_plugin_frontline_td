@@ -38,21 +38,29 @@ float ftdGridLine(vec2 p) {
 `;
 
 // ── Fog of war ─────────────────────────────────────────────────────
-// Reproduces the removed FogLayer film blend (see ADR 0039): the vision
-// layer lives in a DataTexture green channel (alpha per cell), blurred
-// 5-tap, curved toward unexplored, and mixed over the ground colour as
-// `mix(color, fogCol, alpha)`. The camera-distance term fades the fog
-// colour toward the horizon haze exactly like the film did; tactical
-// mode zeroes uFtdFogHazeAmt and uses the slate fog colour.
-const FOG_BLUR_TEXELS = 0.8;
+// Per-observer vision lives in the DataTexture green channel (0 unexplored
+// 0.85, 1 explored 0.45, 2 visible 0), blurred 5-tap with mode-adaptive
+// radius (0.80 texel in 3D spectate, tight 0.42 texel in 2D tactical to
+// honor single-cell ADR 0069 placement). Explored gray fog and unexplored
+// fog use decoupled targets: explored cells dim cleanly without near-field
+// horizon haze washout, while unexplored cells blend from original color
+// toward horizon-hazed fog in spectate and deep slate (#141918) in tactical.
+const FOG_BLUR_SPECTATE = 0.8;
+const FOG_BLUR_TACTICAL = 0.42;
 const FOG_BLUR_CENTER = 0.44;
 const FOG_BLUR_TAP = 0.14;
-const FOG_SMOOTH_LO = 0.05;
-const FOG_SMOOTH_HI = 0.95;
+const FOG_OOB_FADE = 2.5;
+const FOG_OOB_ALPHA = 0.85;
+const FOG_SEEN_LO = 0.06;
+const FOG_SEEN_HI = 0.42;
 const FOG_UNEXP_LO = 0.55;
-const FOG_UNEXP_HI = 0.8;
-const FOG_SEEN_MIX = 0.35;
-const FOG_UNEXP_MIX = 0.6;
+const FOG_UNEXP_HI = 0.82;
+const FOG_SEEN_DIM_SPECTATE = 0.68;
+const FOG_SEEN_DIM_TACTICAL = 0.48;
+const FOG_SEEN_DESAT = 0.24;
+const FOG_SEEN_FOG_MIX = 0.22;
+const FOG_UNEXP_MIX_SPECTATE = 0.6;
+const FOG_UNEXP_MIX_TACTICAL = 0.88;
 const FOG_HAZE_START = 35;
 const FOG_HAZE_END = 110;
 const FOG_HAZE_MIX = 0.65;
@@ -107,18 +115,29 @@ float ftdFogSample(vec2 uv) {
 
 vec3 ftdFogApply(vec3 color, vec2 worldXZ, float vDist) {
   vec2 uv = worldXZ / uFtdFogMapSize;
-  vec2 o = uFtdFogTexel * ${glslFloat(FOG_BLUR_TEXELS)};
+  float blurR = mix(${glslFloat(FOG_BLUR_TACTICAL)}, ${glslFloat(FOG_BLUR_SPECTATE)}, uFtdFogHazeAmt);
+  vec2 o = uFtdFogTexel * blurR;
   float a = ftdFogSample(uv) * ${glslFloat(FOG_BLUR_CENTER)}
     + (ftdFogSample(uv + vec2(o.x, 0.0)) + ftdFogSample(uv - vec2(o.x, 0.0))
       + ftdFogSample(uv + vec2(0.0, o.y)) + ftdFogSample(uv - vec2(0.0, o.y)))
       * ${glslFloat(FOG_BLUR_TAP)};
-  a = smoothstep(${glslFloat(FOG_SMOOTH_LO)}, ${glslFloat(FOG_SMOOTH_HI)}, a);
-  float unexplored = smoothstep(${glslFloat(FOG_UNEXP_LO)}, ${glslFloat(FOG_UNEXP_HI)}, a);
+  float outDist = length(max(vec2(0.0) - worldXZ, max(worldXZ - uFtdFogMapSize, vec2(0.0))));
+  a = mix(a, ${glslFloat(FOG_OOB_ALPHA)}, smoothstep(0.0, ${glslFloat(FOG_OOB_FADE)}, outDist));
+  float fogSeen = smoothstep(${glslFloat(FOG_SEEN_LO)}, ${glslFloat(FOG_SEEN_HI)}, a);
+  float fogUnexp = smoothstep(${glslFloat(FOG_UNEXP_LO)}, ${glslFloat(FOG_UNEXP_HI)}, a);
+
+  float effSeenDim = mix(${glslFloat(FOG_SEEN_DIM_TACTICAL)}, ${glslFloat(FOG_SEEN_DIM_SPECTATE)}, uFtdFogHazeAmt);
+  float luma = dot(color, vec3(0.2126, 0.7152, 0.0722));
+  vec3 seenBase = mix(color, vec3(luma), ${glslFloat(FOG_SEEN_DESAT)}) * effSeenDim;
+  vec3 c1 = mix(color, mix(seenBase, uFtdFogColor, ${glslFloat(FOG_SEEN_FOG_MIX)}), fogSeen);
+
   float effDist = max(0.0, vDist - uFtdFogExtraDist);
   float hz = smoothstep(${glslFloat(FOG_HAZE_START)}, ${glslFloat(FOG_HAZE_END)}, effDist)
     * uFtdFogHazeAmt;
-  vec3 col = mix(uFtdFogColor, uFtdFogHaze, hz * ${glslFloat(FOG_HAZE_MIX)});
-  return mix(color, col, a * mix(${glslFloat(FOG_SEEN_MIX)}, ${glslFloat(FOG_UNEXP_MIX)}, unexplored));
+  vec3 unexpCol = mix(uFtdFogColor, uFtdFogHaze, hz * ${glslFloat(FOG_HAZE_MIX)});
+  float unexpAlpha = mix(${glslFloat(FOG_UNEXP_MIX_TACTICAL)}, ${glslFloat(FOG_UNEXP_MIX_SPECTATE)}, uFtdFogHazeAmt);
+  vec3 unexpTarget = mix(color, unexpCol, unexpAlpha);
+  return mix(c1, unexpTarget, fogUnexp);
 }
 `;
 

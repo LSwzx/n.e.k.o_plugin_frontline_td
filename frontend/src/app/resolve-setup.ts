@@ -88,6 +88,8 @@ export function resolveSetup(
         return { error: `unknown structure '${entry.structure}'` };
       }
       if (
+        entry.x < 0 ||
+        entry.y < 0 ||
         entry.x + structure.footprint.w > map.width ||
         entry.y + structure.footprint.h > map.height
       ) {
@@ -100,6 +102,47 @@ export function resolveSetup(
     if (units.length > 0 || stock.size > 0 || structures.length > 0) {
       starts.push({ faction: faction.id, units, stock, structures });
     }
+  }
+
+  const occupiedRects: { x: number; y: number; w: number; h: number }[] = [];
+  for (const s of starts) {
+    for (const st of s.structures ?? []) {
+      const kind = db.structures.byIndex(st.kind);
+      if (kind !== undefined) {
+        occupiedRects.push({
+          x: st.x,
+          y: st.y,
+          w: kind.footprint.w,
+          h: kind.footprint.h,
+        });
+      }
+    }
+  }
+
+  const neutralRuins: { kind: number; x: number; y: number }[] = [];
+  for (const entry of setup.neutralRuins ?? []) {
+    const structure = db.structures.byId(entry.structure);
+    if (structure === undefined) {
+      return { error: `unknown structure '${entry.structure}' in neutralRuins` };
+    }
+    if (structure.capture === undefined) {
+      return { error: `neutral ruin '${entry.structure}' must declare capture profile` };
+    }
+    const w = structure.footprint.w;
+    const h = structure.footprint.h;
+    if (entry.x < 0 || entry.y < 0 || entry.x + w > map.width || entry.y + h > map.height) {
+      return { error: `neutral ruin ${entry.x},${entry.y} is outside map '${map.id}'` };
+    }
+    const overlaps = occupiedRects.some(
+      (r) => entry.x < r.x + r.w && entry.x + w > r.x && entry.y < r.y + r.h && entry.y + h > r.y,
+    );
+    if (overlaps) {
+      return {
+        error: `neutral ruin '${entry.structure}' at ${entry.x},${entry.y} overlaps an existing structure or ruin`,
+      };
+    }
+    occupiedRects.push({ x: entry.x, y: entry.y, w, h });
+    neutralRuins.push({ kind: structure.index, x: entry.x, y: entry.y });
   }
 
   let localQueue: QueuedController | null = null;
@@ -151,6 +194,7 @@ export function resolveSetup(
   };
   const built = createSimModules(db, map, starts, {
     vision: new Map(setup.factions.map((f) => [Number(f.id), f.vision ?? 'fog'] as const)),
+    ...(neutralRuins.length > 0 ? { neutralRuins } : {}),
   });
   const modules =
     mode === undefined

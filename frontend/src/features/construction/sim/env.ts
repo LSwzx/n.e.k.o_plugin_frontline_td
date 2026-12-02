@@ -3,10 +3,15 @@
 // (cell -> blueprint entity id + 1, so 0 can mean "no reservation").
 import type { ContentDb, ResolvedStructure } from '../../../content/index';
 import type { EntityId, FactionId, Serializable } from '../../../core/index';
-import type { ComponentWriter, SpawnInit, SystemContext } from '../../../kernel/index';
+import type {
+  ComponentWriter,
+  SpawnInit,
+  SystemContext,
+  VisibilityQuery,
+} from '../../../kernel/index';
 import { Faction, InWorld, UnderConstruction } from '../../../kernel/index';
 import type { TerrainApi } from '../../terrain/sim/index';
-import { Structure } from './components';
+import { Construction, MODE_DEMOLISH, Structure } from './components';
 import type { RoadSegmentDesc } from '../protocol';
 import type { PlacementRule, PlacementView } from '../rules/index';
 
@@ -19,6 +24,7 @@ export type StructurePartsFn = (
   phase: 'site' | 'complete',
   tick: number,
   costScaleBp?: number,
+  startHpBp?: number,
 ) => SpawnInit;
 
 // Injected road-segment spawn parts (logistics site slots + FixedAttach,
@@ -85,22 +91,31 @@ export interface ConstructionEnv {
   parts: readonly StructurePartsFn[];
   groundCls: number;
   structureW: ComponentWriter<{ kind: 'u16'; x: 'u16'; y: 'u16'; paidCostBp: 'u32' }>;
-  constructionW: ComponentWriter<{ progress: 'u32'; total: 'u32'; mode: 'u8' }>;
+  constructionW: ComponentWriter<{
+    progress: 'u32';
+    total: 'u32';
+    mode: 'u8';
+    startHpBp: 'u16';
+  }>;
   blueprintW: ComponentWriter<{
     kind: 'u16';
     x: 'u16';
     y: 'u16';
     activated: 'u8';
     orderTick: 'u32';
+    origin: 'u8';
+    waitingReason: 'u8';
   }>;
   ucW: ComponentWriter<Record<string, never>>;
   coreW: ComponentWriter<Record<string, never>>;
+  visible?: VisibilityQuery;
+  explored?: VisibilityQuery;
+  rememberedOccupied?: VisibilityQuery;
   // faction -> cell -> blueprint entity id + 1.
   reservations: Map<number, Map<number, number>>;
   // Entities whose demolition started this tick. Construction only lands
-  // at tick end, so a second cancel in the same tick would otherwise read
-  // the building as still finished. Per-tick only: cleared by the
-  // command-phase system below and never serialized.
+  // at tick end, so a second cancel or death in the same tick would
+  // otherwise miss demolition status. Cleared in capture_fog after cleanup.
   pendingDemolish: Set<number>;
   // Serialized road projects keyed by a monotonically increasing id
   // (referenced by RoadSegment.project); the counter is serialized with
@@ -121,6 +136,74 @@ export function placementRule(kind: ResolvedStructure): PlacementRule {
   };
 }
 
+export function ownStructureAt(
+  env: ConstructionEnv,
+  ctx: SystemContext,
+  faction: FactionId,
+  x: number,
+  y: number,
+  excludeDemolishing: boolean,
+): boolean {
+  const st = ctx.read(Structure);
+  const fac = ctx.read(Faction);
+  const cons = ctx.read(Construction);
+  for (const id of ctx.query([Structure, Faction, InWorld])) {
+    if ((fac.id[id] ?? 0) !== faction) {
+      continue;
+    }
+    if (
+      excludeDemolishing &&
+      ((ctx.has(Construction, id as EntityId) && (cons.mode[id] ?? 0) === MODE_DEMOLISH) ||
+        env.pendingDemolish.has(id))
+    ) {
+      continue;
+    }
+    const kind = env.db.structures.byIndex(st.kind[id] ?? 0);
+    if (kind === undefined) {
+      continue;
+    }
+    const sx = st.x[id] ?? 0;
+    const sy = st.y[id] ?? 0;
+    if (x >= sx && x < sx + kind.footprint.w && y >= sy && y < sy + kind.footprint.h) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function ownDemolishingAt(
+  env: ConstructionEnv,
+  ctx: SystemContext,
+  faction: FactionId,
+  x: number,
+  y: number,
+): boolean {
+  const st = ctx.read(Structure);
+  const fac = ctx.read(Faction);
+  const cons = ctx.read(Construction);
+  for (const id of ctx.query([Structure, Faction, InWorld])) {
+    if ((fac.id[id] ?? 0) !== faction) {
+      continue;
+    }
+    const isDemolish =
+      (ctx.has(Construction, id as EntityId) && (cons.mode[id] ?? 0) === MODE_DEMOLISH) ||
+      env.pendingDemolish.has(id);
+    if (!isDemolish) {
+      continue;
+    }
+    const kind = env.db.structures.byIndex(st.kind[id] ?? 0);
+    if (kind === undefined) {
+      continue;
+    }
+    const sx = st.x[id] ?? 0;
+    const sy = st.y[id] ?? 0;
+    if (x >= sx && x < sx + kind.footprint.w && y >= sy && y < sy + kind.footprint.h) {
+      return true;
+    }
+  }
+  return false;
+}
+
 // The authoritative placement view: terrain + logistics queries +
 // this faction's reservation map. `exceptId` ignores one blueprint's
 // own reservation (used when checking whether it can start).
@@ -129,16 +212,35 @@ export function placementView(
   ctx: SystemContext,
   faction: FactionId,
   exceptId = -1,
+  allowOwnDemolishing = false,
 ): PlacementView {
   const terrain = env.terrain;
   const reserved = env.reservations.get(faction);
+  const exploredQuery = env.explored;
+  const visibleQuery = env.visible;
   return {
     width: terrain.width,
     height: terrain.height,
     passable: (x, y) => terrain.staticPassable(x, y, env.groundCls),
     heightAt: (x, y) => terrain.heightAt(x, y),
     isRamp: (x, y) => terrain.isRamp(x, y),
-    blocked: (x, y) => terrain.blocked(x, y),
+    blocked: (x, y) => {
+      // Blueprint placement under gray fog must not read raw global terrain.blocked()
+      // for unseen cells — match observer-known occupancy (own + VisionMemory).
+      if (allowOwnDemolishing && visibleQuery !== undefined && !visibleQuery(ctx, faction, x, y)) {
+        return (
+          ownStructureAt(env, ctx, faction, x, y, true) ||
+          (env.rememberedOccupied?.(ctx, faction, x, y) ?? false)
+        );
+      }
+      if (!terrain.blocked(x, y)) {
+        return false;
+      }
+      if (allowOwnDemolishing && ownDemolishingAt(env, ctx, faction, x, y)) {
+        return false;
+      }
+      return true;
+    },
     reservedByOwn: (x, y) => {
       const v = reserved?.get(y * terrain.width + x) ?? 0;
       return v !== 0 && v !== exceptId + 1;
@@ -148,6 +250,12 @@ export function placementView(
     connects: (rule, x, y) =>
       env.logistics.connectsToNetwork(ctx, faction, { x, y, w: rule.w, h: rule.h }, rule.connect),
     excluded: (x, y) => hostileExclusionHit(env, ctx, faction, x, y),
+    ...(exploredQuery !== undefined
+      ? { explored: (x: number, y: number) => exploredQuery(ctx, faction, x, y) }
+      : {}),
+    ...(visibleQuery !== undefined
+      ? { visible: (x: number, y: number) => visibleQuery(ctx, faction, x, y) }
+      : {}),
   };
 }
 

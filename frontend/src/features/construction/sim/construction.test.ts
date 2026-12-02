@@ -89,17 +89,20 @@ describe('construction.place', () => {
     expect(w.rejections()).toEqual(['not_connected']);
   });
 
-  it('rejects units_in_way but still allows a blueprint', () => {
+  it('downgrades direct placement to a waiting blueprint when units_in_way blocks', () => {
     const w = baseWorld({ entities: [{ parts: moverInit(12, 10) }] });
     w.issue(PlaceCommand.type, { kind: 'frontline_td:station', x: 11, y: 10, blueprint: false });
     w.issue(PlaceCommand.type, { kind: 'frontline_td:station', x: 11, y: 10, blueprint: true });
     run(w, 2);
-    expect(w.rejections()).toEqual(['units_in_way']);
+    // Direct placement succeeded as an activated waiting blueprint, so the
+    // second overlapping blueprint in the same cell is rejected 'reserved'.
+    expect(w.rejections()).toEqual(['reserved']);
     const ch = w.structures();
-    expect(ch.handles.length).toBe(2); // base + blueprint
-    expect(ch.state[1]).toBe(0);
-    // The blueprint does not block movement cells.
+    expect(ch.handles.length).toBe(2); // base + waiting blueprint
+    expect(ch.state[1]).toBe(1); // STATE_WAITING
+    // The waiting blueprint does not block movement cells.
     expect(w.terrain.blocked(11, 10)).toBe(false);
+    expect(w.inspect(Number(ch.handles[1]))?.waiting).toBe('units_in_way');
   });
 
   it('spawns a site that blocks its footprint and requests materials', () => {

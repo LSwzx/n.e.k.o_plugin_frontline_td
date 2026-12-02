@@ -85,7 +85,8 @@
     "hints": "F1-F3 modes | Tab camera | WASD pan | Q/E rotate | N north | Space pause | K keys",
     "help_button_hint": "Keybindings (K)",
     "threat": "Enemy gathering · ~{{count}} units · attacks in {{time}}",
-    "queued_paused": "Queued for construction (paused — takes effect on resume)",
+    "queued_paused": "Queued (paused — takes effect on resume)",
+    "pause_undone": "Undid last paused action",
     "fullscreen": "Fullscreen",
     "fullscreen_unsupported": "Fullscreen is only available inside the NEKO panel",
     "display": {
@@ -115,6 +116,7 @@
     },
     "key": {
       "pause": "Pause / Resume",
+      "pause_undo": "Undo last paused action",
       "speed": "Step simulation speed",
       "camera": "Toggle Spectate / Tactical view",
       "pan": "Pan camera",
@@ -152,13 +154,15 @@
     "time_sec": "{{s}}s",
     "demolish_btn": "Demolish",
     "demolish_button": "Demolish",
-    "demolish_hint": "Demolish / Cancel (C / Del): toggles demolish tool if nothing is selected; operational buildings require confirmation"
+    "demolish_hint": "Demolish / Cancel (C / Del): toggles demolish tool if nothing is selected; operational buildings require confirmation",
+    "rebuild_all": "Rebuild ({{count}})"
   },
   "inspector": {
     "unpin": "Unpin (Esc)",
     "activate_btn": "G Activate",
     "demolish_btn": "C Demolish",
     "activate_action": "Activate",
+    "deactivate_action": "Pause",
     "demolish_action": "Demolish",
     "confirm_demolish_btn": "Confirm Demolish",
     "coords": "({{x}}, {{y}})",
@@ -188,7 +192,10 @@
     "node_summary": "Node connect {{connect}} · service {{service}} · vehicles {{vehicles}}",
     "warehouse_tag": "Warehouse",
     "bottleneck_at": "Bottleneck ({{x}}, {{y}})",
-    "waiting_locked": "Waiting: locked"
+    "waiting_locked": "Waiting: locked",
+    "queued_cancel": "Demolish queued",
+    "queued_activate": "Activate queued",
+    "queued_deactivate": "Pause queued"
   },
   "surface": {
     "ground": "Ground",
@@ -240,6 +247,8 @@
   },
   "reason": {
     "out_of_bounds": "outside the map",
+    "unexplored": "area unexplored",
+    "no_vision": "outside active vision",
     "terrain": "impassable terrain",
     "uneven": "uneven ground",
     "occupied": "cell occupied",
@@ -274,6 +283,7 @@
   },
   "state": {
     "blueprint": "blueprint",
+    "rebuild_blueprint": "rebuild blueprint",
     "waiting": "waiting",
     "site": "under construction",
     "operational": "operational",

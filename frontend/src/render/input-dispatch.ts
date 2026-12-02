@@ -24,6 +24,7 @@ export interface DispatchEnv {
   db: ContentDb;
   map: ResolvedMap;
   heights: ArrayLike<number>;
+  isHostile?: (observer: number, faction: number) => boolean;
   camera: THREE.Camera | (() => THREE.Camera);
   size: { height: number };
   // Canvas element bounds for screen → NDC/box projection.
@@ -83,7 +84,16 @@ export function makeDispatch(
     };
   };
 
-  const inputEnv: CanvasInputEnv = { client, db, map, heights, rayAt, groundAt, project };
+  const inputEnv: CanvasInputEnv = {
+    client,
+    db,
+    map,
+    heights,
+    ...(env.isHostile !== undefined ? { isHostile: env.isHostile } : {}),
+    rayAt,
+    groundAt,
+    project,
+  };
 
   return (intent: Intent): void => {
     const now = renderNowMs();

@@ -31,6 +31,9 @@ export function createRockGeometry(radius: number, seed: number): THREE.BufferGe
 // ~0.2–0.34 cells tall (far below a robot). Vertex colors carry a
 // dark-root → light-tip gradient; wind sway displaces tips in the
 // material shader by instance world position.
+const GRASS_ROOT_SHADE = 0.4;
+const GRASS_TIP_SHADE = 1.15;
+
 export function createGrassGeometry(): THREE.BufferGeometry {
   const pos: number[] = [];
   const col: number[] = [];
@@ -62,7 +65,20 @@ export function createGrassGeometry(): THREE.BufferGeometry {
       h,
       dz + lz + pz * 0.3,
     );
-    col.push(0.4, 0.4, 0.4, 0.4, 0.4, 0.4, 1.15, 1.15, 1.15, 1.15, 1.15, 1.15);
+    col.push(
+      GRASS_ROOT_SHADE,
+      GRASS_ROOT_SHADE,
+      GRASS_ROOT_SHADE,
+      GRASS_ROOT_SHADE,
+      GRASS_ROOT_SHADE,
+      GRASS_ROOT_SHADE,
+      GRASS_TIP_SHADE,
+      GRASS_TIP_SHADE,
+      GRASS_TIP_SHADE,
+      GRASS_TIP_SHADE,
+      GRASS_TIP_SHADE,
+      GRASS_TIP_SHADE,
+    );
     idx.push(base, base + 1, base + 2, base + 1, base + 3, base + 2);
   }
   const geo = new THREE.BufferGeometry();

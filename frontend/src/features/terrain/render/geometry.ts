@@ -27,6 +27,31 @@ interface QuadCursor {
   i: number;
 }
 
+function writeTri(
+  positions: Float32Array,
+  indices: Uint32Array,
+  cursor: QuadCursor,
+  a: Corner,
+  b: Corner,
+  c: Corner,
+): void {
+  const base = cursor.v / 3;
+  positions[cursor.v] = a[0];
+  positions[cursor.v + 1] = a[1];
+  positions[cursor.v + 2] = a[2];
+  positions[cursor.v + 3] = b[0];
+  positions[cursor.v + 4] = b[1];
+  positions[cursor.v + 5] = b[2];
+  positions[cursor.v + 6] = c[0];
+  positions[cursor.v + 7] = c[1];
+  positions[cursor.v + 8] = c[2];
+  cursor.v += 9;
+  indices[cursor.i] = base;
+  indices[cursor.i + 1] = base + 1;
+  indices[cursor.i + 2] = base + 2;
+  cursor.i += 3;
+}
+
 function writeQuad(
   positions: Float32Array,
   indices: Uint32Array,
@@ -108,6 +133,24 @@ export function buildTerrainGeometry(
     writeQuad(positions, indices, cursor, corners);
   };
 
+  // Emit a quad or single non-degenerate outward triangle sealing a height gap along a cell edge.
+  const pushSideWall = (aTop: Corner, bTop: Corner, bBot: Corner, aBot: Corner): void => {
+    const aOpen = aTop[1] > aBot[1] + 1e-4;
+    const bOpen = bTop[1] > bBot[1] + 1e-4;
+    if (!aOpen && !bOpen) {
+      return;
+    }
+    if (!aOpen) {
+      writeTri(positions, indices, cursor, aTop, bTop, bBot);
+      return;
+    }
+    if (!bOpen) {
+      writeTri(positions, indices, cursor, aTop, bTop, aBot);
+      return;
+    }
+    pushQuad([aTop, bTop, bBot, aBot]);
+  };
+
   const heightAt = (x: number, y: number): number =>
     x < 0 || y < 0 || x >= width || y >= height ? -1 : (heights[y * width + x] ?? 0);
 
@@ -125,6 +168,43 @@ export function buildTerrainGeometry(
           [cx + 1, ch.se, cy + 1],
           [cx + 1, ch.ne, cy],
         ]);
+        // Seal lateral height steps where an adjacent cell's shared edge sits below this ramp edge.
+        if (cx + 1 < width) {
+          const n = cellCornerHeights(cx + 1, cy, width, height, heights, ramps);
+          pushSideWall(
+            [cx + 1, ch.ne, cy],
+            [cx + 1, ch.se, cy + 1],
+            [cx + 1, Math.min(ch.se, n.sw), cy + 1],
+            [cx + 1, Math.min(ch.ne, n.nw), cy],
+          );
+        }
+        if (cx > 0) {
+          const n = cellCornerHeights(cx - 1, cy, width, height, heights, ramps);
+          pushSideWall(
+            [cx, ch.sw, cy + 1],
+            [cx, ch.nw, cy],
+            [cx, Math.min(ch.nw, n.ne), cy],
+            [cx, Math.min(ch.sw, n.se), cy + 1],
+          );
+        }
+        if (cy + 1 < height) {
+          const n = cellCornerHeights(cx, cy + 1, width, height, heights, ramps);
+          pushSideWall(
+            [cx + 1, ch.se, cy + 1],
+            [cx, ch.sw, cy + 1],
+            [cx, Math.min(ch.sw, n.nw), cy + 1],
+            [cx + 1, Math.min(ch.se, n.ne), cy + 1],
+          );
+        }
+        if (cy > 0) {
+          const n = cellCornerHeights(cx, cy - 1, width, height, heights, ramps);
+          pushSideWall(
+            [cx, ch.nw, cy],
+            [cx + 1, ch.ne, cy],
+            [cx + 1, Math.min(ch.ne, n.se), cy],
+            [cx, Math.min(ch.nw, n.sw), cy],
+          );
+        }
       } else {
         pushQuad([
           [cx, h, cy],
