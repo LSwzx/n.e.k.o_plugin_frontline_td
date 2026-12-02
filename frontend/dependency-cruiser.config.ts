@@ -122,10 +122,10 @@ const config: IConfiguration = {
       name: 'no-npm-in-sim-layer',
       severity: 'error',
       comment:
-        'R9: core, content, protocol and features sim/rules may not import' +
+        'R9: core, content, protocol, features sim/rules/content/protocol and non-UI modes may not import' +
         ' npm packages; kernel may only import bitecs (ADR 0007/0009).',
       from: {
-        path: `^(${CORE}|${CONTENT}|${PROTOCOL}|src/features/[^/]+/(sim|rules)/)`,
+        path: `^(${CORE}|${CONTENT}|${PROTOCOL}|src/features/[^/]+/(sim|rules)/|src/features/[^/]+/(content|protocol)[.]ts$|src/modes/[^/]+/(?!ui/))`,
       },
       to: { dependencyTypes: ['npm'] },
     },
@@ -247,6 +247,7 @@ const config: IConfiguration = {
       to: {
         path: '^src/',
         pathNot:
+          '^src/testing/|' +
           '^src/(core|kernel|content|protocol)/index[.]ts$|' +
           '^src/features/[^/]+/(sim/index|rules/index|protocol|content)[.]ts$',
       },

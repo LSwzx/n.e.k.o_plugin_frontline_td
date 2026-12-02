@@ -78,7 +78,7 @@ export function createVisionModule(
   options: VisionOptions = {},
 ): { module: SimModule; api: VisionApi } {
   const omniscient = options.omniscient ?? new Set<number>();
-  // Per-observer memory: faction -> entityId -> row. Serialized via
+  // Per-observer memory: faction -> entityHandle -> row. Serialized via
   // builder.state (sorted) — this is the module's only state.
   const memory = new Map<number, Map<number, MemoryRow>>();
   let seeded = false;
@@ -206,11 +206,11 @@ export function createVisionModule(
               if (m === undefined) {
                 continue;
               }
-              const ids = [...m.keys()].sort((a, b) => a - b);
-              for (const id of ids) {
-                const r = m.get(id);
+              const handles = [...m.keys()].sort((a, b) => a - b);
+              for (const h of handles) {
+                const r = m.get(h);
                 if (r !== undefined) {
-                  rows.push({ f, id, ...r });
+                  rows.push({ f, ...r });
                 }
               }
             }
@@ -221,8 +221,8 @@ export function createVisionModule(
             seeded = d.seeded === true;
             memory.clear();
             for (const row of d.rows ?? []) {
-              const r = row as MemoryRow & { f: number; id: number };
-              memoryOf(r.f).set(r.id, {
+              const r = row as MemoryRow & { f: number };
+              memoryOf(r.f).set(r.handle, {
                 handle: r.handle,
                 kind: r.kind,
                 x: r.x,
@@ -315,8 +315,13 @@ export function createVisionModule(
                 const y = st.y[id] ?? 0;
                 const visible = footprintVisible(ctx, f, x, y, kind.footprint.w, kind.footprint.h);
                 if (visible || (first && kind.visionLandmark === true)) {
-                  mem.set(id, {
-                    handle: Number(ctx.handleOf(id as EntityId) ?? 0),
+                  const handle = ctx.handleOf(id as EntityId);
+                  if (handle === null) {
+                    continue;
+                  }
+                  const hNum = Number(handle);
+                  mem.set(hNum, {
+                    handle: hNum,
                     kind: kind.index,
                     x,
                     y,
@@ -325,10 +330,10 @@ export function createVisionModule(
                   });
                 }
               }
-              for (const [id, row] of [...mem.entries()]) {
-                // Staleness is decided by handle: entity ids recycle, so
-                // a reused id must not keep the dead row alive.
-                const live = ctx.resolve(row.handle as EntityHandle);
+              for (const [handleKey, row] of [...mem.entries()]) {
+                // Keyed by EntityHandle (ADR 0040): recycled entity IDs do not
+                // collide with or overwrite remembered dead structures.
+                const live = ctx.resolve(handleKey as EntityHandle);
                 if (live !== null && ctx.has(Structure, live) && ctx.has(InWorld, live)) {
                   continue;
                 }
@@ -337,7 +342,7 @@ export function createVisionModule(
                   kind !== undefined &&
                   footprintVisible(ctx, f, row.x, row.y, kind.footprint.w, kind.footprint.h)
                 ) {
-                  mem.delete(id);
+                  mem.delete(handleKey);
                 }
               }
             }

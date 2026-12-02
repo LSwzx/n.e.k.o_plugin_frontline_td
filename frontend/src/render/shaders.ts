@@ -168,6 +168,8 @@ vFtdFogDist = distance(vFtdFogWorld, cameraPosition);`;
  */
 export function injectFog(material: THREE.Material, fog: FogUniforms): void {
   const prev = material.onBeforeCompile.bind(material);
+  const prevCacheKey = material.customProgramCacheKey.bind(material);
+  material.customProgramCacheKey = () => `${prevCacheKey()}|ftdFog`;
   material.onBeforeCompile = (shader, renderer) => {
     prev(shader, renderer);
     Object.assign(shader.uniforms, fog);

@@ -8,7 +8,6 @@ import * as THREE from 'three';
 import type { Snapshot } from '../../../core/index';
 import type { SnapshotPair } from '../../../client/sim-client';
 import { useSelectionStore } from '../../../client/selection-store';
-import { useUiStore } from '../../../client/ui-store';
 import { cameraTransitionState } from '../../../render/camera-transition';
 import { ChannelPositionInterpolator, interpAlpha } from '../../../client/interpolate';
 import type { SceneLayerProps } from '../../../render/scene';
@@ -65,16 +64,6 @@ function makeUnitsCache(): UnitsCache {
 
 function setInfo2dUniform(u: { value: number }, value: number): void {
   u.value = value;
-}
-
-function stepInfo2dUniform(u: { value: number }, target: number): void {
-  if (u.value === target) {
-    return;
-  }
-  u.value += (target - u.value) * 0.25;
-  if (Math.abs(u.value - target) < 0.01) {
-    u.value = target;
-  }
 }
 
 function syncRingOpacity(ring: THREE.InstancedMesh, opacity: number): void {
@@ -141,15 +130,10 @@ function updateUnitsFrame(
   bindGeometry(mesh, robotGeo);
   const dimAttr = ensureUnitDimAttr(mesh, dimAttrRef, capacity);
 
-  const blend = cameraTransitionState.blend;
-  const info2dActive = info2dEnabled && useUiStore.getState().info2d;
-  if (blend > 0 && blend < 1) {
-    setInfo2dUniform(infoUniform, info2dActive ? blend : 0);
-  } else {
-    stepInfo2dUniform(infoUniform, info2dActive && blend >= 1 ? 1 : 0);
-  }
-  syncRingOpacity(ring, 0.5 * (info2dActive ? 1 - blend : 1));
-  const info2dOn = info2dActive && blend >= 0.98;
+  const info2d = info2dEnabled ? cameraTransitionState.info2d : 0;
+  setInfo2dUniform(infoUniform, info2d);
+  syncRingOpacity(ring, 0.5 * (1 - info2d));
+  const info2dOn = info2d >= 0.98;
 
   const latest = interp.update(pair);
   if (latest === null) {

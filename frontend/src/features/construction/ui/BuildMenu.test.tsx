@@ -123,7 +123,16 @@ describe('scheduleBuildMenuThumbnails', () => {
 
 describe('BuildMenu markup', () => {
   const db = loadContent();
-  const ctx = { db } as unknown as HudContext;
+  const emptyClient = {
+    snapshots: (): SnapshotPair => ({
+      previous: null,
+      latest: null,
+      receivedAt: 0,
+      intervalMs: 0,
+    }),
+    subscribe: () => () => undefined,
+  } as unknown as SimClient;
+  const ctx = { db, client: emptyClient, map: null, isHostile: () => false } as HudContext;
   const Panel = createBuildMenuPanel();
 
   beforeEach(() => {

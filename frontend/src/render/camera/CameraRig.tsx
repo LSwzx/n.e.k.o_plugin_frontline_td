@@ -6,6 +6,7 @@ import { useEffect, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { useCameraStore } from '../../client/camera-store';
+import { useUiStore } from '../../client/ui-store';
 import type { PanTracker } from '../../input/pan';
 import type { SceneLayerProps } from '../scene';
 import {
@@ -150,6 +151,9 @@ export function CameraRig({ ctx, panTracker }: SceneLayerProps & { panTracker: P
   const transition = useRef<Transition | null>(null);
   const lastMode = useRef<'spectate' | 'tactical'>(useCameraStore.getState().mode);
   const blendRef = useRef<number>(useCameraStore.getState().mode === 'tactical' ? 1 : 0);
+  const info2dRef = useRef<number>(
+    useCameraStore.getState().mode === 'tactical' && useUiStore.getState().info2d ? 1 : 0,
+  );
   const activeCamera = useRef<THREE.Camera | null>(null);
   const smoothed = useRef<SmoothedState>({
     initialized: false,
@@ -166,13 +170,20 @@ export function CameraRig({ ctx, panTracker }: SceneLayerProps & { panTracker: P
   useEffect(() => {
     const { persp, ortho } = getSceneCameras(gl);
     const initialTactical = useCameraStore.getState().mode === 'tactical';
+    const initialInfo2d = initialTactical && useUiStore.getState().info2d ? 1 : 0;
     blendRef.current = initialTactical ? 1 : 0;
+    info2dRef.current = initialInfo2d;
     lastMode.current = initialTactical ? 'tactical' : 'spectate';
     const initialCam = initialTactical ? ortho : persp;
     activeCamera.current = initialCam;
     set({ camera: initialCam });
     syncActiveSceneCamera(initialCam);
-    writeCameraTransitionState(blendRef.current, 0, initialTactical ? 90 : SPECTATE_PITCH_DEG);
+    writeCameraTransitionState(
+      blendRef.current,
+      0,
+      initialTactical ? 90 : SPECTATE_PITCH_DEG,
+      initialInfo2d,
+    );
   }, [gl, set]);
 
   // Keep the perspective aspect in sync with the canvas size.
@@ -188,6 +199,7 @@ export function CameraRig({ ctx, panTracker }: SceneLayerProps & { panTracker: P
     const aspect = size.height > 0 ? size.width / size.height : 16 / 9;
     const dt = Math.min(0.1, Math.max(0, delta));
     const s = smoothed.current;
+    const wasInitialized = s.initialized;
 
     const activate = (camera: THREE.PerspectiveCamera | THREE.OrthographicCamera): void => {
       if (activeCamera.current !== camera) {
@@ -294,17 +306,29 @@ export function CameraRig({ ctx, panTracker }: SceneLayerProps & { panTracker: P
     }
     blendRef.current = blend;
 
+    const desiredInfo2d = useUiStore.getState().info2d ? blend : 0;
+    let info2d = info2dRef.current;
+    if (!wasInitialized || (blend > 0 && blend < 1)) {
+      info2d = desiredInfo2d;
+    } else {
+      info2d += (desiredInfo2d - info2d) * Math.min(1, dt * 8);
+      if (Math.abs(info2d - desiredInfo2d) < 0.005) {
+        info2d = desiredInfo2d;
+      }
+    }
+    info2dRef.current = info2d;
+
     if (blend >= 1) {
       applyOrthoPose(ortho, s.orthoHeight, aspect, s.x, s.y, s.centerY, s.yaw);
       resetPerspFov(persp);
       syncPerspAspect(persp, aspect);
-      writeCameraTransitionState(1, 0, 90);
+      writeCameraTransitionState(1, 0, 90, info2d);
       activate(ortho);
     } else if (blend <= 0) {
       const clip = perspectiveClipPlanes(s.dist, mapWidth, mapHeight);
       syncPerspProjection(persp, SPECTATE_FOV_DEG, aspect, clip.near, clip.far);
       applyPerspOrbitalPose(persp, s.x, s.y, s.centerY, s.dist, s.yaw, s.pitchDeg);
-      writeCameraTransitionState(0, 0, s.pitchDeg);
+      writeCameraTransitionState(0, 0, s.pitchDeg, info2d);
       activate(persp);
     } else {
       const extent3d =
@@ -317,7 +341,7 @@ export function CameraRig({ ctx, panTracker }: SceneLayerProps & { panTracker: P
       syncPerspProjection(persp, fov, aspect, clip.near, clip.far);
       applyPerspOrbitalPose(persp, s.x, s.y, s.centerY, dist, s.yaw, pitch);
       const extraDist = Math.max(0, dist - s.dist);
-      writeCameraTransitionState(blend, extraDist, pitch);
+      writeCameraTransitionState(blend, extraDist, pitch, info2d);
       activate(persp);
     }
   }, -500);

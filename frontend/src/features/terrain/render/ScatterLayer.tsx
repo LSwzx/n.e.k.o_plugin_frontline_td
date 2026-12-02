@@ -48,19 +48,8 @@ function updateScatterTransition(
   uniforms: ScatterTransitionUniforms,
   group: THREE.Group | null,
   themeInfo: boolean,
-  delta: number,
 ): boolean {
-  const blend = cameraTransitionState.blend;
-  const desired = themeInfo && useUiStore.getState().info2d ? blend : 0;
-  let info = uniforms.info2d.value;
-  if (blend > 0 && blend < 1) {
-    info = desired;
-  } else {
-    info += (desired - info) * Math.min(1, delta * 8);
-    if (Math.abs(info - desired) < 0.005) {
-      info = desired;
-    }
-  }
+  const info = themeInfo ? cameraTransitionState.info2d : 0;
   uniforms.info2d.value = info;
   const t = Math.max(0, Math.min(1, info / SCATTER_FADE_END_BLEND));
   const presence = 1 - t * t * (3 - 2 * t);
@@ -130,14 +119,14 @@ export function ScatterLayer({ ctx }: SceneLayerProps) {
     [theme.scatter.density, grid, db],
   );
 
-  useFrame((_, delta) => {
+  useFrame(() => {
     const latest = client.snapshots().latest;
     if (latest === null) {
       return;
     }
     // The tactical info view drops props after smoothly shrinking and
     // darkening them into the ground — zero hard snap during transitions.
-    if (!updateScatterTransition(scatterTransition, groupRef.current, theme.info2d, delta)) {
+    if (!updateScatterTransition(scatterTransition, groupRef.current, theme.info2d)) {
       return;
     }
     const structures = readChannel(latest, StructuresChannel) ?? undefined;

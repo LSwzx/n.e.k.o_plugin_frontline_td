@@ -26,7 +26,7 @@ export default defineConfig({
           name: 'unit',
           environment: 'node',
           include: ['src/**/*.test.{ts,tsx}', 'tooling/**/*.test.ts', 'eval/**/*.test.ts'],
-          exclude: ['**/*.scenario.test.ts'],
+          exclude: ['**/*.scenario.test.{ts,tsx}'],
         },
       },
       {

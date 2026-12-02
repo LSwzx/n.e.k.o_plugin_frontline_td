@@ -11,20 +11,25 @@ export interface CameraTransitionState {
   extraDist: number;
   // Current visual pitch in degrees (smoothly eased between 3D pitch and 90°).
   visualPitchDeg: number;
+  // Tactical info 2D factor shared by terrain, scatter, background, structures, and units.
+  info2d: number;
 }
 
 export const cameraTransitionState: CameraTransitionState = {
   blend: 0,
   extraDist: 0,
   visualPitchDeg: SPECTATE_PITCH_DEG,
+  info2d: 0,
 };
 
 export function writeCameraTransitionState(
   blend: number,
   extraDist: number,
   visualPitchDeg: number,
+  info2d = 0,
 ): void {
   cameraTransitionState.blend = blend;
   cameraTransitionState.extraDist = extraDist;
   cameraTransitionState.visualPitchDeg = visualPitchDeg;
+  cameraTransitionState.info2d = info2d;
 }

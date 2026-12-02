@@ -1,6 +1,8 @@
 // Slot-array helpers: a CargoStore carries 4 slots exposed as per-slot
 // field groups (cargo0..3, cap0..3, ...). sget/sset index them by slot.
+import type { EntityId, StatDef } from '../../../core/index';
 import type { ComponentWriter, ReadonlyNumberArray, WriteView } from '../../../kernel/index';
+import { CargoCapacity } from '../protocol';
 import type { CargoStore } from './components';
 
 export type CargoFields = (typeof CargoStore)['fields'];
@@ -31,4 +33,22 @@ export function sset(store: CargoView, group: SlotGroup, i: number, id: number, 
   if (key !== undefined) {
     (store[key] as Int32Array)[id] = v;
   }
+}
+
+// Read live slot capacity and clamped amount from a CargoStore without waiting
+// for Logistics' Phase-7 epoch sync (ADR 0067 / Phase 1-6 callers).
+export function readLiveSlot(
+  ctx: { stat(def: StatDef, id: EntityId, base: number): number },
+  store: CargoRead,
+  slot: number,
+  id: EntityId,
+): { readonly cap: number; readonly amt: number } {
+  const baseCap = sget(store, 'baseCap', slot, id);
+  const rawAmt = sget(store, 'amt', slot, id);
+  if (baseCap <= 0) {
+    const rawCap = sget(store, 'cap', slot, id);
+    return { cap: rawCap, amt: rawCap > 0 ? Math.min(rawAmt, rawCap) : rawAmt };
+  }
+  const cap = Math.max(1, ctx.stat(CargoCapacity, id, baseCap));
+  return { cap, amt: Math.min(rawAmt, cap) };
 }

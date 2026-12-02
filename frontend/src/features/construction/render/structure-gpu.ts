@@ -264,18 +264,6 @@ export function makeCrateCache(): CrateCache {
   };
 }
 
-export function stepInfo2dUniforms(uniforms: readonly { value: number }[], target: number): void {
-  for (const u of uniforms) {
-    if (u.value === target) {
-      continue;
-    }
-    u.value += (target - u.value) * 0.25;
-    if (Math.abs(u.value - target) < 0.01) {
-      u.value = target;
-    }
-  }
-}
-
 export function hasNonZeroGlyphs(counts: Readonly<Record<ActiveGlyph, number>>): boolean {
   for (const g of ACTIVE_STRUCTURE_GLYPHS) {
     if (counts[g] > 0) {

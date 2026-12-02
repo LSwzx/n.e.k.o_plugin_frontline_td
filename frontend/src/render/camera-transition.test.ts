@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SPECTATE_PITCH_DEG } from '../client/camera-math';
 import { cameraTransitionState, writeCameraTransitionState } from './camera-transition';
-import { createFogUniforms, GLSL_FOG } from './shaders';
+import { createFogUniforms, GLSL_FOG, injectFog } from './shaders';
 import {
   activeSceneCameraRef,
   effectComposerRef,
@@ -117,12 +117,13 @@ describe('writeCameraTransitionState', () => {
 
   it('updates cameraTransitionState fields in place', () => {
     const stateRef = cameraTransitionState;
-    writeCameraTransitionState(0.65, 14.5, 76);
+    writeCameraTransitionState(0.65, 14.5, 76, 0.42);
 
     expect(cameraTransitionState).toBe(stateRef);
     expect(cameraTransitionState.blend).toBe(0.65);
     expect(cameraTransitionState.extraDist).toBe(14.5);
     expect(cameraTransitionState.visualPitchDeg).toBe(76);
+    expect(cameraTransitionState.info2d).toBe(0.42);
   });
 });
 
@@ -136,5 +137,12 @@ describe('fog extra-distance compensation', () => {
     expect(GLSL_FOG).toContain('float fogUnexp = smoothstep(');
     expect(GLSL_FOG).toContain('float outDist = length(max(vec2(0.0) - worldXZ');
     expect(GLSL_FOG).toContain('vec3 unexpTarget = mix(color, unexpCol, unexpAlpha);');
+  });
+
+  it('injectFog chains customProgramCacheKey instead of overwriting existing keys', () => {
+    const mat = new THREE.MeshBasicMaterial();
+    mat.customProgramCacheKey = () => 'custom-base-key';
+    injectFog(mat, createFogUniforms());
+    expect(mat.customProgramCacheKey()).toBe('custom-base-key|ftdFog');
   });
 });

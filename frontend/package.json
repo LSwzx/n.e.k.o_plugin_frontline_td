@@ -29,6 +29,7 @@
     "verify": "node tooling/run-parallel.ts verify:static test verify:build",
     "check:size": "node tooling/check-size.ts",
     "e2e": "npm run build && playwright test",
+    "e2e:run": "playwright test",
     "shots": "npm run build && node tooling/shots.ts capture",
     "shots:diff": "node tooling/shots.ts diff",
     "eval:perf": "node eval/run.ts eval/perf/movement.ts && node eval/run.ts eval/perf/logistics.ts",

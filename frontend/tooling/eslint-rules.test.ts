@@ -172,20 +172,31 @@ describe('runtime code download ban', () => {
 });
 
 describe('network globals', () => {
-  it('flags fetch/WebSocket outside host/', async () => {
+  it('flags fetch/WebSocket and window/globalThis/navigator network access outside host/', async () => {
     const ruleIds = await ruleIdsFor(
       'src/client/net.ts',
       'export const f = () => { fetch("/x"); return new WebSocket("wss://x"); };\n',
     );
     expect(ruleIds).toContain('no-restricted-globals');
+
+    const propIds = await ruleIdsFor(
+      'src/client/net.ts',
+      [
+        'export const a = () => window.fetch("/x");',
+        'export const b = () => new globalThis.WebSocket("wss://x");',
+        'export const c = () => navigator.sendBeacon("/x");',
+      ].join('\n'),
+    );
+    expect(propIds).toContain('no-restricted-properties');
   });
 
-  it('allows network globals inside host/', async () => {
+  it('allows network globals and properties inside host/', async () => {
     const ruleIds = await ruleIdsFor(
       'src/host/net.ts',
-      'export const f = () => { fetch("/x"); return new WebSocket("wss://x"); };\n',
+      'export const f = () => { fetch("/x"); window.fetch("/y"); navigator.sendBeacon("/z"); return new WebSocket("wss://x"); };\n',
     );
     expect(ruleIds).not.toContain('no-restricted-globals');
+    expect(ruleIds).not.toContain('no-restricted-properties');
   });
 });
 
@@ -221,5 +232,11 @@ describe('render batch frustumCulled guard', () => {
     const code = 'const c = () => <instancedMesh args={[]} />;\nexport default c;\n';
     const ruleIds = await ruleIdsFor('src/render/x.test.tsx', code);
     expect(ruleIds).not.toContain('no-restricted-syntax');
+  });
+
+  it('ignores simulation purity zones while guarding modes/*/ui/', async () => {
+    const code = 'const c = () => <instancedMesh args={[]} />;\nexport default c;\n';
+    expect(await ruleIdsFor('src/core/x.tsx', code)).not.toContain('no-restricted-syntax');
+    expect(await ruleIdsFor('src/modes/m1/ui/x.tsx', code)).toContain('no-restricted-syntax');
   });
 });
