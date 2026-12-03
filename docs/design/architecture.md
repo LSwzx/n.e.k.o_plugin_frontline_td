@@ -47,7 +47,8 @@ M2、M3 是团队后续开发时 AI 和人都会模仿的参考实现，逐行�
   - 镜头拉远看全图、聚焦角落、自由旋转与低俯角时，建筑、屋顶图标、单位、选中圈、血条不消失、不闪烁、不被道路遮盖（ADR 0051、0060）。负责人确认通过（2026-11-22）；
   - 寻路与集群运动手感：开阔地斜线直行、大群过障碍整团同侧绕行、点建筑或岩壁时目标吸附到己方一侧、混编小队同步出发（ADR 0055–0059）。负责人试玩确认寻路明显改善（2026-11-22），混编小队待有第二种单位后再验；
   - NEKO 宿主内 `F1`–`F3`、`Tab` 能否被游戏拦截（ADR 0048）。负责人确认通过（2026-11-22）；
-  - 电量耗尽改为硬停止（`emptySpeedBp = -10000`，[ADR 0068](../adr/0068-energy-blackout-hard-stop-and-stranded-squad-isolation.md)）后，覆盖区外断电的单位无法自行移动回补（需新建覆盖充电；多人小队会自动隔离停机成员）。待负责人试玩确认这一后果可接受。
+  - 电量耗尽改为硬停止（`emptySpeedBp = -10000`，[ADR 0068](../adr/0068-energy-blackout-hard-stop-and-stranded-squad-isolation.md)）后，覆盖区外断电的单位无法自行移动回补（需新建覆盖充电；多人小队会自动隔离停机成员）。待负责人试玩确认这一后果可接受；
+  - 系统暂停菜单、`Esc` 逐层返回、画质工作台与三槽位改键/冲突交换手感，待负责人实机试玩体验（[ADR 0070](../adr/0070-system-pause-menu-overlay-stack-and-preferences.md)）。
 - **试玩验证核心循环**（§1.3 第 4 条），据此决定 Rogue 奖励与局外成长（早期讨论见 `game_design.md` §4.3）。
 - **玩法设计讨论**：以 `game_design.md` §8、§9.1 作为待决选题池（该文已归档无直接约束力，见 [ADR 0064](../adr/0064-downgrade-game-design-doc-to-historical-draft.md)），由负责人重新拍板后立 ADR 推进。
 - **内容扩充**：更多据点类型（目标一局 6–10 次攻占）、更多防御建筑与兵种、中立据点、对拍机器人学会占点（见 §13）。
@@ -291,8 +292,8 @@ Rogue 奖励、前哨加成、相邻加成、补给不足减益、驻防加成�
 ### 6.13 客户端
 - 渲染层在 `useFrame` 中直接读快照缓冲、更新 InstancedMesh 与缓冲区，**不经过 React state 或 zustand**。R3F 组件只表达结构稳定的东西：地形、建筑分组、灯光、镜头、信息层。`render/` 与 `features/*/render/` 的命令式 Three.js 资源（`BufferGeometry`、`Material`、`CanvasTexture`、`DataTexture`、`LineBuffer`）遵守统一的 `.dispose()` 生命周期，在卸载或容量重建前显式释放（[ADR 0050](../adr/0050-tactical-sandbox-rendering-and-gpu-lifecycle.md)）；全图动态 `<instancedMesh>` / `<lineSegments>` 批次统一显式声明 `frustumCulled={false}` 并由 ESLint `renderCullingBlock` 守门（[ADR 0051](../adr/0051-scene-culling-depth-precision-and-decal-stack.md)）。
 - 客户端状态遵循三态分离（[ADR 0048](../adr/0048-interaction-modes-and-inspector-contract.md)）：交互状态管理一级模式（`F1`/`F2`/`F3`）与互斥二级工具；选择状态仅持己方可控实体句柄；检视状态管理悬停与固定目标（地形格仅可悬停，严守迷雾零泄密），深查走强类型 `*Inspection` 契约。UI 面板统一经事件驱动的 `useSnapshotValue`（基于 `SimClient.subscribe` 合并，暂停零回调）订阅快照，功能贡献点（场景层、HUD 面板、检视器主体、小地图贡献、画布意图）由各功能声明、在 `app/` 统一装配（[ADR 0062](../adr/0062-client-contribution-registry.md)），跨局重置收口于 `client/session.ts`。
-- 战术 HUD 与离线设计系统（[ADR 0049](../adr/0049-hud-design-system-and-layout.md)、[ADR 0060](../adr/0060-orbital-3d-camera-ray-anchored-controls-and-volume-picking.md)、[ADR 0063](../adr/0063-field-visual-pipeline-hud-and-camera-evolution.md)）：`HudShell` 采用 8 槽位 Field HUD 布局——`topLeft` 承接模式切换 `ModeTabs`、`Minimap`、`ToastsPanel` 与 `DebugPanel`，`topCenter` 承接 `GaugePill` 与工具/幽灵横幅，`middleLeft` 为默认收起的 `KeyGuideRail`，`middleRight` 为垂直工具栏 `RightRail`（视角锁定、2D/3D、物流覆盖、指北针等），其余槽位承接建造台、资源与检视面板；原语与主题收口于 `src/ui/kit/` 与 `src/ui/styles/`，零外部字体/图标依赖。
-- 输入分三段：按键 / 鼠标 → 意图 → 命令，由数据驱动的 `input/keymap.ts` 按通用层与当前模式分层解析，组件中不直接监听具体按键。
+- 战术 HUD 与系统菜单体系（[ADR 0049](../adr/0049-hud-design-system-and-layout.md)、[ADR 0060](../adr/0060-orbital-3d-camera-ray-anchored-controls-and-volume-picking.md)、[ADR 0063](../adr/0063-field-visual-pipeline-hud-and-camera-evolution.md)、[ADR 0070](../adr/0070-system-pause-menu-overlay-stack-and-preferences.md)）：`HudShell` 采用 8 槽位 Field HUD 布局——`topLeft` 承接模式切换 `ModeTabs`、`Minimap`、`ToastsPanel` 与 `DebugPanel`，`topCenter` 承接最左含 `≡` 系统入口的 `GaugePill` 与工具/幽灵横幅，`middleLeft` 为默认收起的 `KeyGuideRail`，`middleRight` 为垂直工具栏 `RightRail`（视角锁定、2D/3D、物流覆盖、指北针等），其余槽位承接建造台、资源与检视面板；原语与主题收口于 `src/ui/kit/` 与 `src/ui/styles/`，零外部字体/图标依赖。顶层模态 `ui/system-menu/`（暂停枢纽 ↔ 常规与显示 / 画面与性能 / 键位与操控工作台）由 `useOverlayStore` 与 `installOverlayPauseBridge` 统一托管叠加层栈、`Esc` 逐层返回、`hasInputBlocker()` 战场屏蔽与暂停归属恢复。
+- 输入与偏好体系（[ADR 0048](../adr/0048-interaction-modes-and-inspector-contract.md)、[ADR 0070](../adr/0070-system-pause-menu-overlay-stack-and-preferences.md)）：按键 / 鼠标 → 意图 → 命令，由单一真源 `input/keymap.ts`（含 `WASD`/方向键/`Q`/`E` 镜头键）与 `keymap-conflicts.ts` 按全局层与当前模式分层解析，支持每动作最多 3 槽位改键、冲突一键 Swap 及全 HUD `<Kbd>` 实时同步（`useKeybindingStore`）；跨局用户偏好（语言、画质、改键）统一经 `host/storage.ts` + `client/preferences.ts` 持久化并在 `?capture=` 模式下隔离。
 - 建造预览由客户端依据快照网格层与 `rules/` 先行判断合法性并显示轮廓、连接/服务圈与阻塞原因，最终由模拟层裁决（拒绝时经事件提示）。
 - 镜头与三维拾取：由 `CameraRig` 协同共享 `PerspectiveCamera` 与 `OrthographicCamera`，在 3D 观战与 2D 正交战术视角间以 Dolly-Zoom 平滑交接并保持地面视跨与航向 `yaw` 一致，焦距与悬停/移动射线高程对齐 `CameraElevationField`；R2 起为全向 3D 轨道阻尼镜头（旋转、抓地平移、射线锚定缩放、三维包围体拾取、一键归北），`Tab` 手动切换、`F2`/`F3` 自动 2D（[ADR 0028](../adr/0028-rendering-camera-picking.md)、[ADR 0048](../adr/0048-interaction-modes-and-inspector-contract.md)、[ADR 0051](../adr/0051-scene-culling-depth-precision-and-decal-stack.md)、[ADR 0060](../adr/0060-orbital-3d-camera-ray-anchored-controls-and-volume-picking.md)、[ADR 0063](../adr/0063-field-visual-pipeline-hud-and-camera-evolution.md)）。
 - 电子沙盘与 Field PBR 视觉管线（[ADR 0050](../adr/0050-tactical-sandbox-rendering-and-gpu-lifecycle.md)、[ADR 0051](../adr/0051-scene-culling-depth-precision-and-decal-stack.md)、[ADR 0060](../adr/0060-orbital-3d-camera-ray-anchored-controls-and-volume-picking.md)、[ADR 0063](../adr/0063-field-visual-pipeline-hud-and-camera-evolution.md)）：地形与散射物采用 PBR `MeshStandardMaterial`，配合 `PostEffects`（N8AO + Bloom + SMAA，软件光栅化自动跳过 AO/Bloom）与 `buildOutskirtsGeometry` 外围裙边地貌；`FogOfWar` 与 `LogisticsOverlay` 各自通过单纹理共享 uniform 折叠进地表/道路着色器混合，不再叠加全屏膜片；建筑用程序化轮廓与正立屋顶图标区分状态；单位显示电量指示；高亮与贴花遵循统一 Y-lift 栈；信息层同时以颜色与形状/图案区分。
@@ -476,7 +477,7 @@ TS strict、ESLint、Prettier、Vitest、dependency-cruiser、knip、Playwright�
 | 多地图的资源与代码分包、加载界面 | 以后；包体积上限已有 `check-size`（32 MiB 硬限 / 4 MiB 预警） |
 | 团队流程：插件版本号与 changelog、发布节奏、契约改动评审（CODEOWNERS）、翻译贡献 | 以后 |
 | NEKO 解说 / 语音 | 事件流已预留，以后接入 |
-| 音频管线、3D 美术资源格式（glTF）与插件包体积、改键 | 以后再说 |
+| 音频管线、3D 美术资源格式（glTF）与插件包体积 | 以后再说（可改键与系统设置在 [ADR 0070](../adr/0070-system-pause-menu-overlay-stack-and-preferences.md) 落地） |
 
 ---
 

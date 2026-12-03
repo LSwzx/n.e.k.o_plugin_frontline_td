@@ -102,12 +102,13 @@
 |---|---|---|---|---|---|---|
 | [0016](../adr/0016-i18n-strategy.md) | 多语言策略 | 已采纳 | 已实现 | wislap | M0 架构基线 | 2026-11-14 |
 | [0028](../adr/0028-rendering-camera-picking.md) | 渲染、镜头与拾取 | 已采纳；部分被 0048 取代（按 V 切换视角改为 Tab；删除暂停自动切指挥视角，改为进入建造/物流模式自动切 2D 且可锁定视角；点选拆分为己方可控选中集合与可固定检视对象）、部分被 0060 取代（观战镜头由固定正南 55° 升级为无奇点全向 3D 轨道阻尼镜头，支持自由旋转、智能俯角与一键归北；拖拽平移与滚轮缩放升级为三维平面射线精确锚定；点选升级为三维实体包围体优先拾取）、部分被 0063 取代（引入后期处理库；`world.ts` 迁入 `client/`；3D 地表改用高度色阶与植被散射；3D↔2D 升级为 Dolly-Zoom 变焦过渡；右键选中小队成员走 `squads.order`） | 已实现 | wislap | M2 第一个参考实现 | 2026-11-16 |
-| [0048](../adr/0048-interaction-modes-and-inspector-contract.md) | 客户端交互模式、检视焦点与强类型检查器契约 | 已采纳；部分被 0049 取代（快捷键速查由居中浮层改为左中常驻可折叠快捷键引导栏并以 K 键开关、Esc 不再关闭引导栏；战术检视面板移至右下角，左下角承载一级模式栏并预留小地图槽位）、部分被 0060 取代（补充 Q/E 连续旋转、Alt+左键与中键轨道旋转、Shift+中键抓地平移及 N/Home 归北快捷键）、部分被 0062 取代（删除 client/inspect-subject.ts 与 pick 汇总，修路工具状态拆入 features/logistics/ui/road-tool-store.ts）、部分被 0063 取代（`PinnableSubject` 新增 `multi_own`；`C`/`Delete` 支持切换退出拆除工具且按可取消建筑/路段分流；`useSnapshot` 改为基于 `client.subscribe` 的事件驱动首尾节流合并器）、部分被 0069 取代（暂停态下建造/激活/取消指令进入客户端可撤销编辑的 `usePausePlanStore`，解除暂停时原子确定性刷出） | 已实现 | wislap | F1 客户端交互底座 | 2026-11-20 |
-| [0049](../adr/0049-hud-design-system-and-layout.md) | 近未来战术 HUD 设计系统、九宫格布局与建造分类字段 | 已采纳；部分被 0062 取代（Hud 面板改为按槽位与 order 注册装配）、部分被 0063 取代（淘汰三模式变色切角终端，统一为晴野固定信号黄无框胶囊主题；`HudShell` 扩至 8 槽位新增右侧 `RightRail` 并重排各面板槽位；`KeyGuideRail` 默认收起） | 已实现 | wislap | F2 战术 HUD 主体 | 2026-11-20 |
+| [0048](../adr/0048-interaction-modes-and-inspector-contract.md) | 客户端交互模式、检视焦点与强类型检查器契约 | 已采纳；部分被 0049 取代（快捷键速查由居中浮层改为左中常驻可折叠快捷键引导栏并以 K 键开关、Esc 不再关闭引导栏；战术检视面板移至右下角，左下角承载一级模式栏并预留小地图槽位）、部分被 0060 取代（补充 Q/E 连续旋转、Alt+左键与中键轨道旋转、Shift+中键抓地平移及 N/Home 归北快捷键）、部分被 0062 取代（删除 client/inspect-subject.ts 与 pick 汇总，修路工具状态拆入 features/logistics/ui/road-tool-store.ts）、部分被 0063 取代（`PinnableSubject` 新增 `multi_own`；`C`/`Delete` 支持切换退出拆除工具且按可取消建筑/路段分流；`useSnapshot` 改为基于 `client.subscribe` 的事件驱动首尾节流合并器）、部分被 0069 取代（暂停态下建造/激活/取消指令进入客户端可撤销编辑的 `usePausePlanStore`，解除暂停时原子确定性刷出）、部分被 0070 取代（按键绑定表迁出静态常量并合入平移/旋转镜头键为单一真源、新增系统叠加层 `Esc` 分层回退与按键捕获屏蔽、HUD `<Kbd>` 徽章跟随运行期改键实时刷新） | 已实现 | wislap | F1 客户端交互底座 | 2026-11-20 |
+| [0049](../adr/0049-hud-design-system-and-layout.md) | 近未来战术 HUD 设计系统、九宫格布局与建造分类字段 | 已采纳；部分被 0062 取代（Hud 面板改为按槽位与 order 注册装配）、部分被 0063 取代（淘汰三模式变色切角终端，统一为晴野固定信号黄无框胶囊主题；`HudShell` 扩至 8 槽位新增右侧 `RightRail` 并重排各面板槽位；`KeyGuideRail` 默认收起）、部分被 0070 取代（顶部居中 `GaugePill` 最左端整合紧凑 `≡` 系统菜单入口按钮，在不增加 HUD 垂直占高的前提下提供鼠标直达暂停入口） | 已实现 | wislap | F2 战术 HUD 主体 | 2026-11-20 |
 | [0050](../adr/0050-tactical-sandbox-rendering-and-gpu-lifecycle.md) | 电子沙盘程序化建筑渲染、战术圈层反馈与 WebGL 资源生命周期 | 已采纳；部分被 0051 取代（屋顶战术图标升级为 128×128 各向异性过滤加 polygonOffset；全图动态 InstancedMesh 与 LineSegments 强制显式声明 frustumCulled 并由 ESLint 守门）、部分被 0063 取代（建筑与单位升级为倒角 `MeshStandardMaterial` 与地基垫片/统一机器人网格；物流覆盖平面改为 `CoverUniforms` 着色器内联合成） | 已实现 | wislap | F4 电子沙盘渲染与 GPU 治理 | 2026-11-20 |
 | [0051](../adr/0051-scene-culling-depth-precision-and-decal-stack.md) | 全图批次视锥裁剪契约、动态深度窗口与地表贴花层级 | 已采纳；部分被 0063 取代（从 Y-lift 栈移除迷雾与物流覆盖网格；`RoadToolLayer` 抬至 `0.090`、`CaptureLayer` 进度弧 `0.070`；过渡近裁面放宽为 `perspectiveTransitionClipPlanes`） | 已实现 | wislap | R1 场景视锥裁剪与深度精度治理 | 2026-11-21 |
 | [0060](../adr/0060-orbital-3d-camera-ray-anchored-controls-and-volume-picking.md) | 全 3D 自由轨道沙盘镜头、射线锚定操控与三维实体拾取 | 已采纳；部分被 0062 取代（三维拾取拆分为 client/picking.ts 与 features/selection/ui/pick-ray.ts）、部分被 0063 取代（默认观战俯仰/距离调为 `50°`/`26`；焦点高度改用预计算盒式模糊 `CameraElevationField` 与缩放门控；地形外裙改为程序化缓丘 `buildOutskirtsGeometry`；指北针迁入右侧 `RightRail`；屋顶徽章朝向实为 `+camera.rotation.y`） | 已实现 | wislap | R2 全 3D 自由轨道镜头与三维交互 | 2026-11-21 |
-| [0063](../adr/0063-field-visual-pipeline-hud-and-camera-evolution.md) | 晴野（Field）视觉管线、8 槽位胶囊 HUD、Dolly-Zoom 镜头与客户端契约收口 | 已采纳 | 已实现 | wislap | 视觉与前端架构收口 | 2026-11-28 |
+| [0063](../adr/0063-field-visual-pipeline-hud-and-camera-evolution.md) | 晴野（Field）视觉管线、8 槽位胶囊 HUD、Dolly-Zoom 镜头与客户端契约收口 | 已采纳；部分被 0070 取代（将原本仅驻留调试面板与 `localStorage` 语言切换的画质与偏好配置统一收口到系统菜单设置工作台与 `PreferencesStorage`） | 已实现 | wislap | 视觉与前端架构收口 | 2026-11-28 |
+| [0070](../adr/0070-system-pause-menu-overlay-stack-and-preferences.md) | 系统暂停菜单、模态叠加层栈、统一偏好设置与三槽位可改键 | 已采纳 | 已实现 | wislap | 前端与体验深化 | 2026-12-01 |
 
 ## 已取代 / 已废弃
 
@@ -233,3 +234,6 @@
 - [0067 全局数值管线、非线性响应曲线、开放标签与阵营修饰/解锁域](../adr/0067-global-stat-curves-modifier-and-unlock-domains.md)
 - [0068 断电移速硬停止与小队停机成员隔离](../adr/0068-energy-blackout-hard-stop-and-stranded-squad-isolation.md)
 - [0069 建造生命周期收束、三层视野放置校验、暂停规划缓冲与战毁重建](../adr/0069-construction-lifecycle-pause-plan-rebuild-and-capture.md)
+
+### 前端与体验深化（2026-12-01）
+- [0070 系统暂停菜单、模态叠加层栈、统一偏好设置与三槽位可改键](../adr/0070-system-pause-menu-overlay-stack-and-preferences.md)
