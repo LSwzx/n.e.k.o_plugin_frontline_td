@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useCameraStore } from '../client/camera-store';
 import { useInspectorStore } from '../client/inspector-store';
 import { DEMOLISH_CONFIRM_MS, useInteractionStore } from '../client/interaction-store';
+import { useOverlayStore } from '../client/overlay-store';
 import { useRuntimeStore } from '../client/runtime-store';
 import { useSelectionStore } from '../client/selection-store';
 import { resetClientState } from '../client/session';
@@ -131,26 +132,50 @@ describe('intent router', () => {
     expect(useInteractionStore.getState().tool).toEqual({ kind: 'none' });
   });
 
-  it('resolves escape in priority order: tool -> pinned inspector, leaving keymapHelpOpen untouched', () => {
+  it('resolves escape in priority order: overlay -> demolish confirm -> tool -> pinned -> open pause menu', () => {
     const router = createIntentRouter({ client: fakeClient(null), db });
     useInteractionStore.getState().enterPlace('frontline_td:turret');
-    expect(useUiStore.getState().keymapHelpOpen).toBe(false);
+    useInteractionStore.getState().armDemolishConfirm([9], 1000);
     useInspectorStore.getState().pin({ kind: 'own_unit', handle: 7 });
 
-    // (1) Exits active tool first, leaving pinned and keymapHelpOpen untouched.
+    // (1) Clears demolishConfirm first.
+    router.dispatch({ kind: 'escape' });
+    expect(useInteractionStore.getState().demolishConfirm).toBeNull();
+    expect(useInteractionStore.getState().tool.kind).toBe('place');
+
+    // (2) Exits active tool next, leaving pinned untouched.
     router.dispatch({ kind: 'escape' });
     expect(useInteractionStore.getState().tool).toEqual({ kind: 'none' });
-    expect(useUiStore.getState().keymapHelpOpen).toBe(false);
     expect(useInspectorStore.getState().pinned).toEqual({ kind: 'own_unit', handle: 7 });
 
-    // (2) Unpins inspector next, leaving keymapHelpOpen untouched.
+    // (3) Unpins inspector next.
     router.dispatch({ kind: 'escape' });
     expect(useInspectorStore.getState().pinned).toBeNull();
-    expect(useUiStore.getState().keymapHelpOpen).toBe(false);
 
-    // (3) Further escape leaves keymapHelpOpen untouched (toggled via K / rail button).
+    // (4) Clean battlefield opens the Pause Hub; settings -> pause -> closed walks back step by step.
     router.dispatch({ kind: 'escape' });
+    expect(useOverlayStore.getState().topOverlay()?.id).toBe('pause');
+
+    router.dispatch({ kind: 'ui.open_settings', tab: 'controls' });
+    expect(useOverlayStore.getState().topOverlay()?.id).toBe('settings');
+
+    router.dispatch({ kind: 'escape' });
+    expect(useOverlayStore.getState().topOverlay()?.id).toBe('pause');
+
+    router.dispatch({ kind: 'escape' });
+    expect(useOverlayStore.getState().topOverlay()).toBeNull();
     expect(useUiStore.getState().keymapHelpOpen).toBe(false);
+  });
+
+  it('ignores system menu and escape when match has ended', () => {
+    const router = createIntentRouter({
+      client: fakeClient(null),
+      db,
+      isMatchEnded: () => true,
+    });
+    router.dispatch({ kind: 'escape' });
+    router.dispatch({ kind: 'ui.open_pause_menu' });
+    expect(useOverlayStore.getState().topOverlay()).toBeNull();
   });
 
   it('toggles keymap help and unpins inspector via direct intents', () => {

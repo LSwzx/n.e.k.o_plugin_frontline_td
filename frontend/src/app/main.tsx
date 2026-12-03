@@ -8,14 +8,19 @@ import { getCapture } from '../client/capture-mode';
 import { makeIsHostile } from '../client/hostility';
 import { IntentContext } from '../client/intent';
 import { useInteractionStore } from '../client/interaction-store';
+import { useKeybindingStore } from '../client/keybinding-store';
+import { clearTransientInput, installOverlayPauseBridge } from '../client/overlay-pause';
+import { useOverlayStore } from '../client/overlay-store';
+import { hydratePreferences } from '../client/preferences';
 import { useRuntimeStore } from '../client/runtime-store';
 import { resetClientState } from '../client/session';
 import { createSimClient } from '../client/sim-client';
 import { loadContent, type ResolvedMap } from '../content/index';
+import { createLocalPreferencesStorage } from '../host/storage';
 import { installVisibilityPause } from '../host/visibility';
 import { installKeyboard } from '../input/keyboard';
 import { createPanTracker, installPanTracking } from '../input/pan';
-import { defaultSetup } from '../modes/assault/index';
+import { assaultEnded, defaultSetup } from '../modes/assault/index';
 import type { MatchSetup } from '../protocol/index';
 import { App } from './App';
 import { createIntentRouter } from './dispatch';
@@ -36,15 +41,16 @@ function renderBootFailure(err: unknown): void {
 }
 
 function boot(): void {
+  const capture = getCapture();
+  hydratePreferences(createLocalPreferencesStorage(), (overrides) => {
+    useKeybindingStore.getState().hydrate(overrides);
+  });
+
   const client = createSimClient(
     () => new Worker(new URL('./sim-worker.ts', import.meta.url), { type: 'module' }),
   );
-  const capture = getCapture();
   const setup = defaultSetup(capture?.seed ?? Date.now() >>> 0);
   client.start(setup);
-  // Hostility for fog-aware client code (ghost previews, exclusion
-  // circles) comes from the same relations the sim resolves — the restart
-  // path rebuilds the setup but relations stay constant per mode.
   const isHostile = makeIsHostile(setup.relations);
 
   const db = loadContent();
@@ -57,8 +63,6 @@ function boot(): void {
     return found;
   })();
 
-  // Camera starts on the local faction's first start position, else the
-  // map centre. Restart re-centres the same way on the new setup.
   function centerOnStart(next: MatchSetup): void {
     const start = next.factions[0]?.start?.units[0];
     useCameraStore
@@ -69,9 +73,6 @@ function boot(): void {
   }
   centerOnStart(setup);
 
-  // Capture presets apply before the first frame so the camera pose is
-  // exact: CameraRig initialises its smoothed state and last-mode ref from
-  // the store, so no transition ever runs.
   if (capture !== null) {
     const cam = useCameraStore.getState();
     if (capture.cameraMode === 'tactical') {
@@ -88,10 +89,63 @@ function boot(): void {
     }
   }
 
-  const panTracker = createPanTracker();
+  const panTracker = createPanTracker(() => useKeybindingStore.getState().resolved.pan);
+  let webglContextLost = false;
+  let unsubWebglEsc: (() => void) | null = null;
+  let cancelCanvasPointer: (() => void) | null = null;
+
+  const registerPointerCancel = (cancel: (() => void) | null): void => {
+    cancelCanvasPointer = cancel;
+  };
+  const cancelActivePointer = (): void => {
+    cancelCanvasPointer?.();
+  };
+
+  const isMatchEnded = (): boolean => {
+    const latest = client.snapshots().latest;
+    return latest !== null && assaultEnded(latest);
+  };
+  const isGameInputBlocked = (): boolean =>
+    useOverlayStore.getState().hasInputBlocker() || isMatchEnded() || webglContextLost;
+
+  const pauseBridge = installOverlayPauseBridge({
+    client,
+    panTracker,
+    onInputBlocked: cancelActivePointer,
+  });
+
+  const handleContextLost = (): void => {
+    webglContextLost = true;
+    pauseBridge.cancelAutoResume();
+    clearTransientInput(panTracker);
+    cancelActivePointer();
+    useOverlayStore.getState().closeAll(true);
+    if (unsubWebglEsc === null) {
+      unsubWebglEsc = useOverlayStore.getState().registerEscapeInterceptor(() => true);
+    }
+  };
+  const handleContextRestored = (): void => {
+    webglContextLost = false;
+    unsubWebglEsc?.();
+    unsubWebglEsc = null;
+  };
+
+  let wasEnded = false;
+  client.subscribe(() => {
+    const ended = isMatchEnded();
+    if (ended && !wasEnded) {
+      pauseBridge.cancelAutoResume();
+      clearTransientInput(panTracker);
+      cancelActivePointer();
+      useOverlayStore.getState().closeAll(true);
+    }
+    wasEnded = ended;
+  });
+
   const router = createIntentRouter({
     client,
     db,
+    isMatchEnded,
     onRestart: () => {
       restart();
     },
@@ -104,12 +158,17 @@ function boot(): void {
     (held) => {
       cursorState.setShift(held);
     },
+    () => useKeybindingStore.getState().resolved,
+    isGameInputBlocked,
   );
-  installPanTracking(window, panTracker);
-  // Auto-pause when the tab hides; never auto-resumes (M3 E5).
+  installPanTracking(window, panTracker, isGameInputBlocked);
+  // Auto-pause when the tab hides; never auto-resumes (M3 E5 / ADR 0032).
   installVisibilityPause(document, () => {
+    pauseBridge.onVisibilityHidden();
+    clearTransientInput(panTracker);
+    cancelActivePointer();
     if (useRuntimeStore.getState().stats?.paused === false) {
-      client.togglePause();
+      client.setSpeedIndex(0);
     }
   });
 
@@ -119,13 +178,17 @@ function boot(): void {
   }
   const root = createRoot(container);
 
-  // Every restart bumps matchKey: the whole React subtree remounts, so
-  // component-local per-match state (EndScreen result, layer caches like
-  // builtFor, beam/link smoothing) starts fresh alongside the stores.
   let matchKey = 0;
   const restart = (): void => {
     const next = defaultSetup(Date.now() >>> 0);
+    wasEnded = false;
+    webglContextLost = false;
+    unsubWebglEsc?.();
+    unsubWebglEsc = null;
+    pauseBridge.onRestart();
     resetClientState();
+    clearTransientInput(panTracker);
+    cancelActivePointer();
     router.resetLastDigit();
     client.restart(next);
     centerOnStart(next);
@@ -145,6 +208,10 @@ function boot(): void {
           panTracker={panTracker}
           onRestart={restart}
           isHostile={isHostile}
+          isInputBlocked={isGameInputBlocked}
+          onPointerCancelReady={registerPointerCancel}
+          onContextLost={handleContextLost}
+          onContextRestored={handleContextRestored}
         />
       </IntentContext.Provider>,
     );

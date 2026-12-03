@@ -3,7 +3,7 @@ import { create } from 'zustand';
 
 // Debug-panel "Render cost" toggles: production defaults are all on so
 // the owner can measure each pass's cost on their GPU without a rebuild.
-interface RenderCostToggles {
+export interface RenderCostToggles {
   n8ao: boolean;
   bloom: boolean;
   smaa: boolean;
@@ -136,13 +136,12 @@ export const useUiStore = create<UiState>((set) => ({
       return { hiddenSceneLayers: next };
     });
   },
-  // Reset per-match overlays and view toggles; grassDensity and renderCost
-  // intentionally persist across match restarts as user quality preferences.
+  // Reset per-match overlays and view toggles; grassDensity, info2d, and
+  // renderCost intentionally persist across match restarts as user preferences.
   reset: () => {
     set({
       debugPanelOpen: false,
       gpuPerObject: false,
-      info2d: true,
       logisticsOverlay: false,
       keymapHelpOpen: false,
       minimapOpen: true,

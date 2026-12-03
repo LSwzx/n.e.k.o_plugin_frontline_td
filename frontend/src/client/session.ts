@@ -7,6 +7,7 @@ import { useCameraStore } from './camera-store';
 import { cursorState } from './cursor';
 import { useInspectorStore } from './inspector-store';
 import { useInteractionStore } from './interaction-store';
+import { useOverlayStore } from './overlay-store';
 import { useRuntimeStore } from './runtime-store';
 import { useSelectionStore } from './selection-store';
 import { useUiStore } from './ui-store';
@@ -18,6 +19,7 @@ export function registerSessionReset(fn: () => void): void {
 }
 
 export function resetClientState(): void {
+  useOverlayStore.getState().reset();
   useSelectionStore.getState().reset();
   useInspectorStore.getState().reset();
   useInteractionStore.getState().reset();

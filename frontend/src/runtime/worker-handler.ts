@@ -165,6 +165,7 @@ export function createWorkerHandler(options: WorkerHandlerOptions): {
       }
       started = true;
       crashed = false;
+      lastStatsPost = 0;
       firstSnapshotPosted = false;
       lastPostedModEpoch = null;
       lastPostedUnlockEpoch = null;

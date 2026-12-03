@@ -8,6 +8,7 @@ import { useInspectorStore } from '../client/inspector-store';
 import { useInteractionStore } from '../client/interaction-store';
 import type { IntentDispatch, IntentRouter } from '../client/intent';
 import { nextSpeedIndex } from '../client/match-info';
+import { useOverlayStore } from '../client/overlay-store';
 import { useRuntimeStore } from '../client/runtime-store';
 import { useSelectionStore } from '../client/selection-store';
 import type { SimClient } from '../client/sim-client';
@@ -42,6 +43,7 @@ export function createIntentRouter(deps: {
   client: SimClient;
   db: ContentDb;
   onRestart?: (() => void) | undefined;
+  isMatchEnded?: (() => boolean) | undefined;
 }): AppIntentRouter {
   const { client, db } = deps;
   let canvas: IntentDispatch | null = null;
@@ -89,7 +91,17 @@ export function createIntentRouter(deps: {
         useInteractionStore.getState().exitTool();
         return;
       case 'escape': {
+        if (deps.isMatchEnded?.() === true) {
+          return;
+        }
+        if (useOverlayStore.getState().consumeEscape()) {
+          return;
+        }
         const interaction = useInteractionStore.getState();
+        if (interaction.demolishConfirm !== null) {
+          interaction.clearDemolishConfirm();
+          return;
+        }
         if (interaction.tool.kind !== 'none') {
           interaction.exitTool();
           return;
@@ -97,7 +109,9 @@ export function createIntentRouter(deps: {
         const inspector = useInspectorStore.getState();
         if (inspector.pinned !== null) {
           inspector.unpin();
+          return;
         }
+        useOverlayStore.getState().openPause();
         return;
       }
       case 'squad.digit': {
@@ -162,6 +176,19 @@ export function createIntentRouter(deps: {
         return;
       case 'ui.toggle_keymap_help':
         useUiStore.getState().toggleKeymapHelp();
+        return;
+      case 'ui.open_pause_menu':
+        if (deps.isMatchEnded?.() !== true) {
+          useOverlayStore.getState().openPause();
+        }
+        return;
+      case 'ui.open_settings':
+        if (deps.isMatchEnded?.() !== true) {
+          useOverlayStore.getState().openSettings(intent.tab);
+        }
+        return;
+      case 'ui.close_system_menu':
+        useOverlayStore.getState().closeAll();
         return;
       case 'overlay.toggle_logistics':
         useUiStore.getState().toggleLogisticsOverlay();
