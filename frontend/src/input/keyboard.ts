@@ -1,9 +1,10 @@
-// Mode-layered keyboard translation (ADR 0048): resolves KeyEventLike
-// against MODE_KEYMAPS[mode] first, falling back to GLOBAL_KEYMAP, and
-// prevents default browser actions (e.g. Tab focus, F1-F3 shortcuts).
-import type { PrimaryMode } from '../client/interaction-store';
-import type { Intent } from './intents';
-import { GLOBAL_KEYMAP, MODE_KEYMAPS } from './keymap';
+// Mode-layered keyboard translation (ADR 0048/0070): resolves KeyEventLike
+// against the merged binding table — exact chords across MODE then GLOBAL
+// first, then Shift-stripped fallback across MODE then GLOBAL — and prevents
+// default browser actions. When a blocking modal overlay is active, only Esc
+// passes through so the overlay stack handles dismissal cleanly.
+import type { Intent, PrimaryMode } from './intents';
+import { chordForEvent, chordKey, resolveKeybindings, type ResolvedKeybindings } from './keymap';
 
 export interface KeyEventLike {
   code: string;
@@ -16,8 +17,10 @@ export interface KeyEventLike {
   shiftKey?: boolean;
 }
 
-// Duck-typed so the module stays testable without a DOM and usable in any
-// document context.
+export type ResolveKeybindings = () => ResolvedKeybindings;
+
+const DEFAULT_RESOLVED: ResolvedKeybindings = resolveKeybindings();
+
 function isTextEntryTarget(target: EventTarget | null): boolean {
   if (target === null || typeof target !== 'object') {
     return false;
@@ -29,38 +32,43 @@ function isTextEntryTarget(target: EventTarget | null): boolean {
   return el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT';
 }
 
-export function intentForKey(event: KeyEventLike, mode: PrimaryMode): Intent | null {
+export function intentForKey(
+  event: KeyEventLike,
+  mode: PrimaryMode,
+  resolved: ResolvedKeybindings = DEFAULT_RESOLVED,
+): Intent | null {
   if (event.repeat || isTextEntryTarget(event.target)) {
     return null;
   }
-  const hasCtrlOrMeta = event.ctrlKey === true || event.metaKey === true;
-  const hasAlt = event.altKey === true;
-  if (hasCtrlOrMeta && !hasAlt && event.shiftKey !== true && event.code === 'KeyZ') {
-    return { kind: 'pause.undo' };
+  const chord = chordForEvent(event);
+  const exactKey = chordKey(chord);
+
+  // Pass 1: exact chord match (mode layer wins over global).
+  const exact = resolved.modes[mode].get(exactKey) ?? resolved.global.get(exactKey);
+  if (exact !== undefined) {
+    return exact;
   }
+
+  // Pass 2: Shift-stripped fallback for legacy Shift+Space / Shift+1..9
+  // gestures, checked only after all exact Shift+X bindings across both layers.
+  if (chord.shift === true && chord.ctrl !== true && chord.alt !== true) {
+    const bareKey = chordKey({ code: chord.code });
+    const fallback = resolved.modes[mode].get(bareKey) ?? resolved.global.get(bareKey);
+    if (fallback !== undefined) {
+      return fallback;
+    }
+  }
+
+  // Pass 3: layout-independent '?' fallback when neither Ctrl/Meta nor Alt is held.
   if (
-    !hasCtrlOrMeta &&
-    !hasAlt &&
-    (event.key === '?' || (event.code === 'Slash' && event.shiftKey === true))
+    chord.ctrl !== true &&
+    chord.alt !== true &&
+    (event.key === '?' || (event.code === 'Slash' && chord.shift === true))
   ) {
     return { kind: 'ui.toggle_keymap_help' };
   }
-  const intent = MODE_KEYMAPS[mode][event.code] ?? GLOBAL_KEYMAP[event.code];
-  if (intent === undefined) {
-    return null;
-  }
-  const modified = hasCtrlOrMeta || hasAlt;
-  // Modifier-sensitive intents get the event's Ctrl/Cmd state filled in.
-  if (intent.kind === 'squad.digit') {
-    return { ...intent, ctrl: hasCtrlOrMeta };
-  }
-  // With Ctrl/Cmd/Alt held the key belongs to the browser/OS (Ctrl+C is
-  // "copy", Alt+key is a menu) — returning null leaves the event
-  // unprevented, unlike dispatching the bare-key binding.
-  if (modified) {
-    return null;
-  }
-  return intent;
+
+  return null;
 }
 
 export function installKeyboard(
@@ -68,11 +76,21 @@ export function installKeyboard(
   getMode: () => PrimaryMode,
   dispatch: (intent: Intent) => void,
   onShiftChange?: (held: boolean) => void,
+  getResolved: ResolveKeybindings = () => DEFAULT_RESOLVED,
+  isBlocked?: () => boolean,
 ): () => void {
   const handler = (event: Event): void => {
     const ke = event as KeyboardEvent;
-    onShiftChange?.(ke.shiftKey);
-    const intent = intentForKey(ke, getMode());
+    const blocked = isBlocked?.() === true;
+    onShiftChange?.(blocked ? false : ke.shiftKey);
+    if (blocked) {
+      if (!ke.repeat && !ke.isComposing && ke.code === 'Escape') {
+        ke.preventDefault();
+        dispatch({ kind: 'escape' });
+      }
+      return;
+    }
+    const intent = intentForKey(ke, getMode(), getResolved());
     if (intent !== null) {
       event.preventDefault();
       dispatch(intent);
@@ -85,7 +103,7 @@ export function installKeyboard(
     };
   }
   const onKeyUp = (event: Event): void => {
-    onShiftChange((event as KeyboardEvent).shiftKey);
+    onShiftChange(isBlocked?.() === true ? false : (event as KeyboardEvent).shiftKey);
   };
   const onBlur = (): void => {
     onShiftChange(false);
