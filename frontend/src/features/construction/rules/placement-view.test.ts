@@ -27,7 +27,12 @@ import {
   TERRAIN_SURFACE_LAYER_ID,
 } from '../../terrain/protocol';
 import { DenseUnitsChannel, type DenseUnits } from '../../units/protocol';
-import { evaluateFootprintCells, hasUnitsInFootprint, makePlacementView } from './placement-view';
+import {
+  evaluateFootprintCells,
+  evaluatePlacement,
+  hasUnitsInFootprint,
+  makePlacementView,
+} from './placement-view';
 
 const db = loadContent();
 const mapOrUndef = db.maps.byId(proto01.id);
@@ -458,5 +463,110 @@ describe('hasUnitsInFootprint & evaluateFootprintCells', () => {
       out,
     );
     expect([...out]).toEqual([0, 0, 0, 1]);
+  });
+
+  it('treats freedHandles operational buildings as demolishingOwn when allowOwnDemolishing is true', () => {
+    const opChannel = structures({
+      kind: [DEPOT.index],
+      x: [20],
+      y: [40],
+      faction: [OBSERVER],
+      state: [STATE_OPERATIONAL],
+    });
+    const handle = opChannel.handles[0] ?? 0;
+    const vision = new Uint8Array(W * H).fill(2);
+    const blocked = new Uint8Array(W * H);
+    for (let dy = 0; dy < DEPOT.footprint.h; dy++) {
+      for (let dx = 0; dx < DEPOT.footprint.w; dx++) {
+        blocked[(40 + dy) * W + (20 + dx)] = 1;
+      }
+    }
+    const snap = snapshotWith({
+      channels: { [StructuresChannel.id]: opChannel },
+      layers: {
+        [TERRAIN_BLOCKED_LAYER_ID]: blocked,
+        [`${VISION_STATE_LAYER_ID}#${OBSERVER}`]: vision,
+      },
+    });
+    const bpView = makePlacementView(db, map, snap, OBSERVER, undefined, undefined, {
+      blueprint: true,
+      freedHandles: new Set([handle]),
+    });
+    const directView = makePlacementView(db, map, snap, OBSERVER, undefined, undefined, {
+      blueprint: false,
+      freedHandles: new Set([handle]),
+    });
+    expect(checkFootprint(depotRule, 20, 40, bpView)).toBe('ok');
+    expect(checkFootprint(depotRule, 20, 40, directView)).toBe('occupied');
+  });
+});
+
+describe('evaluatePlacement', () => {
+  it('enforces footprint precedence over range and switches units_in_way by blueprint mode', () => {
+    const baseChannel = structures({
+      kind: [BASE.index],
+      x: [10],
+      y: [52],
+      faction: [OBSERVER],
+      state: [STATE_OPERATIONAL],
+    });
+    const service = new Uint8Array(W * H);
+    service[52 * W + 18] = 1;
+    service[52 * W + 19] = 1;
+    service[53 * W + 18] = 1;
+    service[53 * W + 19] = 1;
+    const units: DenseUnits = {
+      handles: Float64Array.from([99]),
+      x: Float32Array.from([18.5]),
+      y: Float32Array.from([52.5]),
+      kind: Uint16Array.from([0]),
+      faction: Uint16Array.from([OBSERVER]),
+      moving: Uint8Array.from([0]),
+      hpBp: Uint16Array.from([10000]),
+      energyBp: Uint16Array.from([10000]),
+    };
+    const snap = snapshotWith({
+      channels: {
+        [StructuresChannel.id]: baseChannel,
+        [DenseUnitsChannel.id]: units,
+      },
+      layers: { [`${SERVICE_LAYER_ID}#${OBSERVER}`]: service },
+    });
+    const directRes = evaluatePlacement({
+      db,
+      map,
+      snapshot: snap,
+      observer: OBSERVER,
+      kind: DEPOT,
+      x: 18,
+      y: 52,
+      blueprint: false,
+    });
+    expect(directRes.unitsBlocking).toBe(true);
+    expect(directRes.code).toBe('units_in_way');
+
+    // Out-of-connection far node fails range when direct, passes when blueprint.
+    const farDirect = evaluatePlacement({
+      db,
+      map,
+      snapshot: snap,
+      observer: OBSERVER,
+      kind: DEPOT,
+      x: 20,
+      y: 40,
+      blueprint: false,
+    });
+    expect(farDirect.code).toBe('not_connected');
+    const farBp = evaluatePlacement({
+      db,
+      map,
+      snapshot: snap,
+      observer: OBSERVER,
+      kind: DEPOT,
+      x: 20,
+      y: 40,
+      blueprint: true,
+    });
+    expect(farBp.code).toBe('ok');
   });
 });

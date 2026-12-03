@@ -12,6 +12,7 @@ import { isCaptureMode, renderNowMs } from '../client/capture-mode';
 import type { CanvasIntentHandlerDef } from '../client/canvas-input';
 import { useInteractionStore } from '../client/interaction-store';
 import { useIntentRouter, type IntentRouter } from '../client/intent';
+import { useOverlayStore } from '../client/overlay-store';
 import { useRuntimeStore } from '../client/runtime-store';
 import type { SimClient } from '../client/sim-client';
 import { useSelectionStore } from '../client/selection-store';
@@ -52,6 +53,14 @@ export interface GameCanvasProps {
   panTracker: PanTracker;
   // Hostility from the match relations (observer, faction) → bool.
   isHostile: (observer: number, faction: number) => boolean;
+  // External input blocker (overlays, match end, WebGL context loss).
+  isInputBlocked?: (() => boolean) | undefined;
+  // Registers the active canvas pointer cancel hook so app-level blockers
+  // can immediately release pointer capture and abort in-flight drags.
+  onPointerCancelReady?: ((cancel: (() => void) | null) => void) | undefined;
+  // App-level WebGL context loss/restore lifecycle callbacks.
+  onContextLost?: (() => void) | undefined;
+  onContextRestored?: (() => void) | undefined;
 }
 
 // Capture mode (?capture=): counts rendered frames so tooling/shots.ts
@@ -165,11 +174,15 @@ function InputBridge({
   ctx,
   router,
   canvasIntents,
+  isBlocked,
+  onPointerCancelReady,
 }: {
   ctx: SceneContext;
   // Prop-drilled: React context does not cross the <Canvas> boundary.
   router: IntentRouter;
   canvasIntents: ReadonlyMap<Intent['kind'], CanvasIntentHandlerDef>;
+  isBlocked: () => boolean;
+  onPointerCancelReady: (cancel: (() => void) | null) => void;
 }) {
   const gl = useThree((s) => s.gl);
   const camera = useThree((s) => s.camera);
@@ -177,6 +190,14 @@ function InputBridge({
   useEffect(() => {
     cameraRef.current = camera;
   }, [camera]);
+  const isBlockedRef = useRef(isBlocked);
+  useEffect(() => {
+    isBlockedRef.current = isBlocked;
+  }, [isBlocked]);
+  const onPointerCancelReadyRef = useRef(onPointerCancelReady);
+  useEffect(() => {
+    onPointerCancelReadyRef.current = onPointerCancelReady;
+  }, [onPointerCancelReady]);
   const size = useThree((s) => s.size);
   const { client, db, heights } = ctx;
   useEffect(() => {
@@ -195,7 +216,7 @@ function InputBridge({
       canvasIntents,
     );
     router.setCanvasHandler(dispatch);
-    const uninstall = installPointer(
+    const pointer = installPointer(
       el,
       router.dispatch,
       (box) => {
@@ -207,10 +228,13 @@ function InputBridge({
           const s = useInteractionStore.getState();
           return { mode: s.mode, tool: s.tool.kind };
         },
+        isBlocked: () => isBlockedRef.current(),
       },
     );
+    onPointerCancelReadyRef.current(pointer.cancel);
     return () => {
-      uninstall();
+      onPointerCancelReadyRef.current(null);
+      pointer.detach();
       router.setCanvasHandler(null);
     };
   }, [gl, size, client, db, heights, ctx.map, ctx.isHostile, canvasIntents, router]);
@@ -277,7 +301,7 @@ function ContextLossBridge({
     const handleLost = (event: Event): void => {
       event.preventDefault();
       if (useRuntimeStore.getState().stats?.paused === false) {
-        client.togglePause();
+        client.setSpeedIndex(0);
       }
       onLost();
     };
@@ -303,6 +327,10 @@ export function GameCanvas({
   readHeights,
   panTracker,
   isHostile,
+  isInputBlocked,
+  onPointerCancelReady,
+  onContextLost,
+  onContextRestored,
 }: GameCanvasProps) {
   const { t } = useTranslation();
   const router = useIntentRouter();
@@ -310,6 +338,8 @@ export function GameCanvas({
     typeof document !== 'undefined' ? document.hidden : false,
   );
   const [contextLost, setContextLost] = useState(false);
+  const contextLostRef = useRef(false);
+  const pointerCancelRef = useRef<(() => void) | null>(null);
   const [canvasKey, setCanvasKey] = useState(0);
   const [softwareGl, setSoftwareGl] = useState(false);
 
@@ -323,13 +353,45 @@ export function GameCanvas({
     };
   }, []);
 
-  const handleContextLost = useCallback((): void => {
-    setContextLost(true);
+  useEffect(() => {
+    let prevBlocked = useOverlayStore.getState().hasInputBlocker();
+    return useOverlayStore.subscribe(() => {
+      const nextBlocked = useOverlayStore.getState().hasInputBlocker();
+      if (!prevBlocked && nextBlocked) {
+        pointerCancelRef.current?.();
+      }
+      prevBlocked = nextBlocked;
+    });
   }, []);
+
+  const handlePointerCancelReady = useCallback(
+    (cancel: (() => void) | null): void => {
+      pointerCancelRef.current = cancel;
+      onPointerCancelReady?.(cancel);
+    },
+    [onPointerCancelReady],
+  );
+
+  const isPointerBlocked = useCallback((): boolean => {
+    return (
+      contextLostRef.current ||
+      useOverlayStore.getState().hasInputBlocker() ||
+      isInputBlocked?.() === true
+    );
+  }, [isInputBlocked]);
+
+  const handleContextLost = useCallback((): void => {
+    contextLostRef.current = true;
+    pointerCancelRef.current?.();
+    setContextLost(true);
+    onContextLost?.();
+  }, [onContextLost]);
   const handleContextRestored = useCallback((): void => {
+    contextLostRef.current = false;
     setContextLost(false);
     setCanvasKey((k) => k + 1);
-  }, []);
+    onContextRestored?.();
+  }, [onContextRestored]);
 
   // Wait for the first snapshot (terrain layers + observer) before
   // mounting the scene content.
@@ -417,7 +479,13 @@ export function GameCanvas({
               </group>
             ))}
             <MoveMarker ctx={ctx} />
-            <InputBridge ctx={ctx} router={router} canvasIntents={canvasIntents} />
+            <InputBridge
+              ctx={ctx}
+              router={router}
+              canvasIntents={canvasIntents}
+              isBlocked={isPointerBlocked}
+              onPointerCancelReady={handlePointerCancelReady}
+            />
           </>
         )}
         {(!isCaptureMode() || ready) && <CameraRig ctx={ctx} panTracker={panTracker} />}

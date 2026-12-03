@@ -14,14 +14,7 @@ import { HEIGHT_STEP } from '../../../client/world';
 import { isContentUnlocked } from '../../../core/index';
 import { useToastStore } from '../../../ui/toast-store';
 import { CancelCommand, PlaceCommand } from '../protocol';
-import {
-  centeredFootprint,
-  checkFootprint,
-  checkRange,
-  hasUnitsInFootprint,
-  makePlacementView,
-  type PlacementRule,
-} from '../rules/index';
+import { centeredFootprint, evaluatePlacement } from '../rules/index';
 import { pickDemolishableByRay } from './demolish-pick';
 import {
   findOverlappingDraftIdForHandle,
@@ -49,7 +42,6 @@ const buildPlace = defineCanvasIntentHandler({
       interaction.exitTool();
       return;
     }
-    const ghostBefore = interaction.ghost;
     const { x, y } = centeredFootprint(ground.x, ground.y, resolved.footprint);
     const latest = env.client.snapshots().latest;
     const paused = useRuntimeStore.getState().stats?.paused === true;
@@ -91,47 +83,21 @@ const buildPlace = defineCanvasIntentHandler({
       const plan = usePausePlanStore.getState();
       const freedHandles = freedHandlesForSnapshot(latest, latest.observer, plan.cancels);
       const hostileFn = env.isHostile;
-      const view = makePlacementView(
-        env.db,
-        env.map,
-        latest,
-        latest.observer,
-        hostileFn !== undefined ? (f) => hostileFn(latest.observer, f) : undefined,
-        plan.placements,
-        { blueprint: intent.blueprint, freedHandles },
-      );
-      const rule: PlacementRule = {
-        w: resolved.footprint.w,
-        h: resolved.footprint.h,
-        node: resolved.node !== undefined,
-        connect: resolved.node?.connect ?? 0,
-        requiresDeposit: resolved.requiresDeposit ?? -1,
-      };
-      const fc = checkFootprint(rule, x, y, view);
-      let code: string = fc === 'ok' && !intent.blueprint ? checkRange(rule, x, y, view) : fc;
-      let unitsBlocking = false;
-      if (
-        code === 'ok' &&
-        !intent.blueprint &&
-        hasUnitsInFootprint(latest, x, y, resolved.footprint.w, resolved.footprint.h)
-      ) {
-        // Transient unit overlap turns direct placement into an activated waiting blueprint.
-        unitsBlocking = true;
-      }
-      if (
-        code === 'ok' &&
-        !unitsBlocking &&
-        !intent.blueprint &&
-        ghostBefore !== null &&
-        ghostBefore.x === x &&
-        ghostBefore.y === y &&
-        ghostBefore.code !== 'ok' &&
-        ghostBefore.code !== 'units_in_way'
-      ) {
-        code = ghostBefore.code;
-      }
-      if (code === 'ok') {
-        const asWaitingBlueprint = intent.blueprint || unitsBlocking;
+      const evaluation = evaluatePlacement({
+        db: env.db,
+        map: env.map,
+        snapshot: latest,
+        observer: latest.observer,
+        kind: resolved,
+        x,
+        y,
+        blueprint: intent.blueprint,
+        ...(hostileFn !== undefined ? { isHostile: (f) => hostileFn(latest.observer, f) } : {}),
+        extraReservations: plan.placements,
+        freedHandles,
+      });
+      if (evaluation.code === 'ok' || evaluation.code === 'units_in_way') {
+        const asWaitingBlueprint = intent.blueprint || evaluation.unitsBlocking;
         const added = plan.addPlacement({
           kindId: kind,
           x,
@@ -162,7 +128,9 @@ const buildPlace = defineCanvasIntentHandler({
         useToastStore.getState().push(
           'warn',
           i18n.t('hud.rejected', {
-            reason: i18n.t(`reason.${code}`, { defaultValue: i18n.t('hud.reject_reason.other') }),
+            reason: i18n.t(`reason.${evaluation.code}`, {
+              defaultValue: i18n.t('hud.reject_reason.other'),
+            }),
           }),
           'rejected-paused',
         );

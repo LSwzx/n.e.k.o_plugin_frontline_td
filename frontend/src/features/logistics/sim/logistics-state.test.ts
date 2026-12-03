@@ -27,7 +27,13 @@ import {
 } from '../protocol';
 import { exportStoreInit, roadSegmentParts, structureParts, unitParts } from './parts';
 import { SiteStore } from './components';
-import { CargoStore, EnergyEmptyModifier, EnergyLowModifier, PowerOutModifier } from './index';
+import {
+  CargoStore,
+  EnergyEmptyModifier,
+  EnergyLowModifier,
+  PowerOutModifier,
+  readLiveSlot,
+} from './index';
 import {
   CYCLE,
   DB,
@@ -1138,5 +1144,80 @@ describe('logistics state', () => {
     run(mid.sim, CYCLE);
     expect(mid.network().nodes.handles.length).toBe(3);
     expect(mid.network().links.a.length).toBe(2);
+  });
+
+  it('readLiveSlot clamps amt against live CargoCapacity when baseCap > 0 and falls back cleanly otherwise', () => {
+    let shrunk: { cap: number; amt: number } | null = null;
+    let floorClamped: { cap: number; amt: number } | null = null;
+    let siteRaw: { cap: number; amt: number } | null = null;
+    const w = buildWorld({
+      rows: FLAT,
+      entities: [
+        { parts: nodeParts(4, 4, WAREHOUSE) },
+        {
+          parts: consumerParts(
+            10,
+            4,
+            storeInit([{ cargo: ENERGY, cap: 60000, amt: 50000, cls: CARGO_CONSTRUCTION }]),
+          ),
+        },
+        {
+          parts: consumerParts(
+            14,
+            4,
+            storeInit([{ cargo: ENERGY, cap: 5, amt: 100, cls: CARGO_CONSTRUCTION }]),
+          ),
+        },
+        {
+          parts: consumerParts(
+            18,
+            4,
+            storeInit([{ cargo: ENERGY, cap: 0, amt: 4000, cls: CARGO_CONSTRUCTION }]),
+          ),
+        },
+      ],
+      factionModifiers: new Map([
+        [
+          1,
+          [
+            {
+              stat: CargoCapacity.id,
+              op: 'mult_bp',
+              value: -8000,
+              source: 'test:read_live_slot',
+              tags: [],
+              visibility: 'faction',
+            },
+          ],
+        ],
+      ]),
+    });
+    w.modules.push({
+      id: 'frontline_td:test.read_live_slot_probe',
+      install(builder) {
+        builder.system({
+          id: 'frontline_td:test.read_live_slot_probe.run',
+          phase: 'orders',
+          run(ctx) {
+            if (ctx.tick === 0) {
+              const store = ctx.read(CargoStore);
+              const eid1 = ctx.resolve(w.handles[1] ?? (0 as EntityHandle));
+              const eid2 = ctx.resolve(w.handles[2] ?? (0 as EntityHandle));
+              const eid3 = ctx.resolve(w.handles[3] ?? (0 as EntityHandle));
+              if (eid1 !== null && eid2 !== null && eid3 !== null) {
+                shrunk = readLiveSlot(ctx, store, 0, eid1);
+                floorClamped = readLiveSlot(ctx, store, 0, eid2);
+                siteRaw = readLiveSlot(ctx, store, 0, eid3);
+              }
+            }
+          },
+        });
+      },
+    });
+    w.open();
+    run(w.sim, 1);
+    expect(shrunk).toEqual({ cap: 12000, amt: 12000 });
+    expect(floorClamped).toEqual({ cap: 1, amt: 1 });
+    expect(siteRaw).toEqual({ cap: 0, amt: 4000 });
   });
 });

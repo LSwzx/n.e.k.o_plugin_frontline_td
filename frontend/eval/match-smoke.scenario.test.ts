@@ -24,11 +24,10 @@ const TICKS = 6000; // 5 minutes
 const SAMPLE_EVERY = 20; // 1 s
 const RESUPPLY_LIMIT = 120 * TPS; // continuous resupplying budget
 
-// Golden hash (ADR 0069: units_in_way auto-waiting on tick 22, dormant rebuild blueprints
-// on combat loss, bot ActivateCommand re-activation, and Blueprint.waitingReason schema;
-// ADR 0070 adds the traits module state, its snapshot channel and its RNG stream):
+// Golden hash (EntityHandle keying in vision.memory & RoadProject per ADR 0039/0040;
+// ADR 0071 adds the traits module state, its snapshot channel and its RNG stream):
 // rule/content changes may legitimately change it — update with reason.
-const GOLDEN_HASH = 'edbe00713ac983f1';
+const GOLDEN_HASH = 'cca40b07de2c13ec';
 
 describe('match smoke (proto_01, balanced bot vs director)', () => {
   it('plays 5 minutes: hash golden, waves launch, sane unit state', () => {

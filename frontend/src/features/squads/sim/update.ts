@@ -32,7 +32,7 @@ export function installSquadsUpdate(
       // squad. Runs every tick, independent of the squad's stagger slot.
       for (const h of ctx.read(MoveOrdered).flatMap((p) => p.units)) {
         const id = ctx.resolve(h as EntityHandle);
-        if (id === null) {
+        if (id === null || !ctx.has(SquadMember, id)) {
           continue;
         }
         const sid = member.squad[id] ?? 0;

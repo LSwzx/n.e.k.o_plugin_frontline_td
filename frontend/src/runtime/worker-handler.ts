@@ -165,6 +165,7 @@ export function createWorkerHandler(options: WorkerHandlerOptions): {
       }
       started = true;
       crashed = false;
+      lastStatsPost = 0;
       firstSnapshotPosted = false;
       lastPostedModEpoch = null;
       lastPostedUnlockEpoch = null;
@@ -243,6 +244,9 @@ export function createWorkerHandler(options: WorkerHandlerOptions): {
           return;
         case 'inspect':
           inspectHandle = message.handle;
+          if (host !== null && !crashed && firstSnapshotPosted) {
+            post({ kind: 'inspection', inspection: host.inspect(inspectHandle) });
+          }
           return;
         default:
           postError('unknown worker message kind');

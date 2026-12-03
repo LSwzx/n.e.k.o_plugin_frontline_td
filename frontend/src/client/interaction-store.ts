@@ -4,9 +4,10 @@
 // confirmation. Road-link selection lives in features/logistics'
 // road-tool store (ADR 0062).
 import { create } from 'zustand';
+import type { PrimaryMode } from '../input/intents';
 import { useSelectionStore } from './selection-store';
 
-export type PrimaryMode = 'command' | 'build' | 'logistics';
+export type { PrimaryMode };
 
 export type SecondaryTool =
   | { kind: 'none' }

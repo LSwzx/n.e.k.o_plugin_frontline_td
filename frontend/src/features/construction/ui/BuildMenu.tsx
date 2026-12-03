@@ -5,9 +5,11 @@ import { useEffect, useMemo, useState, type FunctionComponent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useIntentRouter, type IntentDispatch } from '../../../client/intent';
 import { useInteractionStore, type SecondaryTool } from '../../../client/interaction-store';
+import { primaryKeyForAction, useKeybindingStore } from '../../../client/keybinding-store';
 import { useRuntimeStore } from '../../../client/runtime-store';
-import type { SimClient, SnapshotPair } from '../../../client/sim-client';
+import type { SnapshotPair } from '../../../client/sim-client';
 import { useSnapshotValue } from '../../../client/use-snapshot';
+import { formatActionKeys } from '../../../input/keymap';
 import { usePausePlanStore } from './pause-plan';
 import { localName, type ContentDb } from '../../../content/index';
 import {
@@ -48,18 +50,6 @@ interface BuildMenuSnapshotSlice {
   readonly unlocksEpoch: number;
   readonly rebuildCount: number;
 }
-
-const EMPTY_SNAPSHOT_PAIR: SnapshotPair = {
-  previous: null,
-  latest: null,
-  receivedAt: 0,
-  intervalMs: 0,
-};
-
-const NOOP_CLIENT = {
-  snapshots: () => EMPTY_SNAPSHOT_PAIR,
-  subscribe: () => () => undefined,
-} as unknown as SimClient;
 
 export function selectBuildMenuSnapshot(pair: SnapshotPair): BuildMenuSnapshotSlice {
   const snapshot = pair.latest;
@@ -178,6 +168,10 @@ export function BuildMenuView({
   );
 
   const paused = useRuntimeStore((s) => s.stats?.paused === true);
+  const resolvedBindings = useKeybindingStore((s) => s.resolved);
+  const demolishKey = primaryKeyForAction(resolvedBindings, 'build.demolish');
+  const demolishKeys = formatActionKeys(resolvedBindings, 'build.demolish');
+  const demolishHint = t('build.demolish_hint').replace('(C / Del)', `(${demolishKeys})`);
   const pauseCancels = usePausePlanStore((s) => s.cancels);
   const pauseActivates = usePausePlanStore((s) => s.activates);
   const observer = snapshot?.observer ?? 0;
@@ -228,10 +222,10 @@ export function BuildMenuView({
         )}
         <ActionButton
           size="sm"
-          kbd="C"
+          kbd={demolishKey}
           variant={demolishing ? 'danger' : 'default'}
           aria-pressed={demolishing}
-          title={t('build.demolish_hint')}
+          title={demolishHint}
           onClick={() => {
             dispatch({ kind: 'demolish.press' });
           }}
@@ -312,9 +306,8 @@ function BuildMenuConnected({
   const router = useIntentRouter();
   const tool = useInteractionStore((s) => s.tool);
   const [category, setCategory] = useState<CategoryFilter>('all');
-  const safeClient = (client as SimClient | undefined) ?? NOOP_CLIENT;
   const { snapshot } = useSnapshotValue(
-    safeClient,
+    client,
     selectBuildMenuSnapshot,
     sameBuildMenuSnapshot,
     100,

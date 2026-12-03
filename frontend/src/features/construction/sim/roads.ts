@@ -155,7 +155,7 @@ export function registerRoads(
     const accepted: { cells: number[]; cum: number[]; upstream: number; a: number; b: number }[] =
       [];
     let sawUpgraded = false;
-    const pairs = new Set<number>();
+    const pairs = new Set<string>();
     for (const l of payload.links) {
       const path = env.logistics.linkPath(ctx, issuer, l.a, l.b);
       if (path === null) {
@@ -163,7 +163,7 @@ export function registerRoads(
       }
       const a = Math.min(path.nodeA, path.nodeB);
       const b = Math.max(path.nodeA, path.nodeB);
-      const key = a * 4294967296 + b;
+      const key = `${a}:${b}`;
       if (pairs.has(key)) {
         continue;
       }

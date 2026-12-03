@@ -5,8 +5,8 @@ import type { EntityHandle, EntityId, FactionId } from '../../../core/index';
 import { floorDiv } from '../../../core/index';
 import type { ReadonlyNumberArray, SimModule, SystemContext } from '../../../kernel/index';
 import { Faction, InWorld, OPERATIONAL_EXCLUDE, UnderConstruction } from '../../../kernel/index';
-import { CargoCapacity, ConsumeIntent, SLOT_EXPORT, SLOT_SITE } from '../../logistics/protocol';
-import { CARGO_SLOTS, CargoStore, sget } from '../../logistics/sim/index';
+import { ConsumeIntent, SLOT_EXPORT, SLOT_SITE } from '../../logistics/protocol';
+import { CARGO_SLOTS, CargoStore, readLiveSlot, sget } from '../../logistics/sim/index';
 import { Position } from '../../movement/sim/index';
 import {
   AttackDamage,
@@ -392,14 +392,7 @@ export function createCombatModule(): CombatModule {
                   sget(store, 'cargo', i, id) === costCargo &&
                   (sget(store, 'flags', i, id) & (SLOT_SITE | SLOT_EXPORT)) === 0
                 ) {
-                  const baseCap = sget(store, 'baseCap', i, id);
-                  const liveAmt =
-                    baseCap > 0
-                      ? Math.min(
-                          sget(store, 'amt', i, id),
-                          Math.max(1, ctx.stat(CargoCapacity, id as EntityId, baseCap)),
-                        )
-                      : sget(store, 'amt', i, id);
+                  const { amt: liveAmt } = readLiveSlot(ctx, store, i, id as EntityId);
                   if (liveAmt >= costAmount) {
                     affordable = true;
                     break;

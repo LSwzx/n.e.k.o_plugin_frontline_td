@@ -379,7 +379,7 @@ export function createLogisticsModule(
         return false;
       });
       builder.bindStat(SupplyUpkeep, (ctx, id) => {
-        if (!ctx.has(CargoStore, id)) {
+        if (!ctx.has(CargoStore, id) || ctx.has(UnderConstruction, id)) {
           return false;
         }
         const s = ctx.read(CargoStore);

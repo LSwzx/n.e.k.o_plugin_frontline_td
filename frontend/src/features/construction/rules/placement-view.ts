@@ -6,10 +6,11 @@
 // the sim's path-cost check with straight-line edge distance, so the
 // preview may pass where the sim later rejects; the rejection toast then
 // explains the real reason.
-import { readChannel, readLayer } from '../../../core/index';
+import { isContentUnlocked, readChannel, readLayer } from '../../../core/index';
 import type { Snapshot } from '../../../core/index';
-import type { ContentDb, ResolvedMap } from '../../../content/index';
-import type { PlacementRule, PlacementView } from './placement';
+import type { ContentDb, ResolvedMap, ResolvedStructure } from '../../../content/index';
+import type { FootprintCode, PlacementRule, PlacementView, RangeCode } from './placement';
+import { checkFootprint, checkRange } from './placement';
 import {
   StructuresChannel,
   STATE_BLUEPRINT,
@@ -114,9 +115,14 @@ export function makePlacementView(
         }
         if (freedHandles !== undefined && freedHandles.has(handle)) {
           // Only pre-completion sites vanish immediately on cancel; operational
-          // buildings still require demolishTicks and stay occupied until finished.
+          // buildings still require demolishTicks, so blueprint placement treats
+          // them as demolishingOwn (matching sim env.pendingDemolish).
           if (state !== STATE_OPERATIONAL && state !== STATE_DEMOLISHING) {
             freedOwn.push({ x, y, w, h });
+            continue;
+          }
+          if (state === STATE_OPERATIONAL && allowOwnDemolishing) {
+            demolishingOwn.push({ x, y, w, h });
             continue;
           }
         }
@@ -349,4 +355,87 @@ export function evaluateFootprintCells(
     }
   }
   return count;
+}
+
+interface EvaluatePlacementParams {
+  readonly db: ContentDb;
+  readonly map: ResolvedMap;
+  readonly snapshot: Snapshot;
+  readonly observer: number;
+  readonly kind: ResolvedStructure;
+  readonly x: number;
+  readonly y: number;
+  readonly blueprint: boolean;
+  readonly isHostile?: (faction: number) => boolean;
+  readonly extraReservations?: readonly { x: number; y: number; w: number; h: number }[];
+  readonly freedHandles?: ReadonlySet<number>;
+}
+
+interface PlacementEvaluation {
+  readonly rule: PlacementRule;
+  readonly view: PlacementView;
+  readonly unlocked: boolean;
+  readonly footprintCode: FootprintCode;
+  readonly rangeCode: RangeCode;
+  readonly unitsBlocking: boolean;
+  readonly rangeOk: boolean;
+  readonly code: FootprintCode | RangeCode | 'locked' | 'units_in_way';
+}
+
+export function evaluatePlacement({
+  db,
+  map,
+  snapshot,
+  observer,
+  kind,
+  x,
+  y,
+  blueprint,
+  isHostile,
+  extraReservations,
+  freedHandles,
+}: EvaluatePlacementParams): PlacementEvaluation {
+  const view = makePlacementView(db, map, snapshot, observer, isHostile, extraReservations, {
+    blueprint,
+    ...(freedHandles !== undefined ? { freedHandles } : {}),
+  });
+  const rule: PlacementRule = {
+    w: kind.footprint.w,
+    h: kind.footprint.h,
+    node: kind.node !== undefined,
+    connect: kind.node?.connect ?? 0,
+    requiresDeposit: kind.requiresDeposit ?? -1,
+  };
+  const unlocked = isContentUnlocked(snapshot, kind.requiresUnlock);
+  const footprintCode = checkFootprint(rule, x, y, view);
+  const rangeCode = checkRange(rule, x, y, view);
+  const rangeOk = blueprint || rangeCode === 'ok';
+  const unitsBlocking =
+    !blueprint &&
+    unlocked &&
+    footprintCode === 'ok' &&
+    rangeOk &&
+    hasUnitsInFootprint(snapshot, x, y, kind.footprint.w, kind.footprint.h);
+  let code: PlacementEvaluation['code'];
+  if (!unlocked) {
+    code = 'locked';
+  } else if (footprintCode !== 'ok') {
+    code = footprintCode;
+  } else if (!rangeOk) {
+    code = rangeCode;
+  } else if (unitsBlocking) {
+    code = 'units_in_way';
+  } else {
+    code = 'ok';
+  }
+  return {
+    rule,
+    view,
+    unlocked,
+    footprintCode,
+    rangeCode,
+    unitsBlocking,
+    rangeOk,
+    code,
+  };
 }

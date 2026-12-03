@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { handleId, hashCanonical } from '../core/index';
-import type { CommandEnvelope, EntityHandle } from '../core/index';
+import type { CommandEnvelope, EntityHandle, Serializable } from '../core/index';
 import { createBuilder, finalizeBuilder } from './builder';
 import { createContext } from './context';
 import { createInternals, CONTROLLER_STREAM_ID } from './internals';
@@ -230,5 +230,56 @@ describe('determinism (architecture §10)', () => {
     expect(internals.changedLayers.size).toBe(0);
     expect([...internals.lastChangedLayers]).toEqual(['frontline_td:test.mirror_layer']);
     expect(hashCanonical(serializeState(internals))).toBe(hashCanonical(saved));
+  });
+
+  it('restoreState loads moduleStates in registration order regardless of JSON key order and rejects unknown keys', () => {
+    const loadOrder: string[] = [];
+    const modA: SimModule = {
+      id: 'frontline_td:test.z_first',
+      install(builder) {
+        builder.state('frontline_td:test.z_first', {
+          save: () => 1,
+          load: () => {
+            loadOrder.push('z_first');
+          },
+        });
+      },
+    };
+    const modB: SimModule = {
+      id: 'frontline_td:test.a_second',
+      install(builder) {
+        builder.state('frontline_td:test.a_second', {
+          save: () => 2,
+          load: () => {
+            loadOrder.push('a_second');
+          },
+        });
+      },
+    };
+    const cfg = baseConfig({ grid: { width: 4, height: 4 }, controllers: [] });
+    const sim = createSimulation(cfg, [modA, modB]);
+    const saved = sim.serialize() as Record<string, Serializable> & {
+      moduleStates: Record<string, Serializable>;
+    };
+    const reversed: Record<string, Serializable> = {
+      ...saved,
+      moduleStates: {
+        'frontline_td:test.a_second': saved.moduleStates['frontline_td:test.a_second'] ?? 2,
+        'frontline_td:test.z_first': saved.moduleStates['frontline_td:test.z_first'] ?? 1,
+      },
+    };
+    restoreSimulation(cfg, [modA, modB], reversed);
+    expect(loadOrder).toEqual(['z_first', 'a_second']);
+
+    const withUnknown: Record<string, Serializable> = {
+      ...saved,
+      moduleStates: {
+        ...saved.moduleStates,
+        'frontline_td:test.bogus': {},
+      },
+    };
+    expect(() => restoreSimulation(cfg, [modA, modB], withUnknown)).toThrow(
+      /unknown module state/i,
+    );
   });
 });

@@ -16,7 +16,9 @@ import {
 import { loadContent } from '../../../content/index';
 import { COMBAT_INSPECTOR_ID, DamageTaken, FireRate, MaxHealth } from '../../combat/protocol';
 import {
+  STATE_BLUEPRINT,
   STATE_OPERATIONAL,
+  STATE_WAITING,
   StructuresChannel,
   type ConstructionStructures,
 } from '../../construction/protocol';
@@ -31,7 +33,7 @@ vi.mock('react-i18next', () => ({
   }),
 }));
 
-const { unitsInspectorSubjects } = await import('./inspector');
+const { unitsInspectorSubjects, resolveMultiOwnBlueprintActions } = await import('./inspector');
 
 const db = loadContent();
 const map = db.maps.list[0];
@@ -114,6 +116,7 @@ describe('units inspector subjects', () => {
       count: 5,
       hasDormantBlueprint: false,
       hasWaitingBlueprint: false,
+      blueprints: [],
       breakdown: [
         { category: 'structure', contentId: DEPOT.id, count: 2 },
         { category: 'unit', contentId: ROBOT.id, count: 2 },
@@ -478,5 +481,85 @@ describe('units inspector subjects', () => {
     expect(inverseBadHtml).not.toContain('frontline_td:overclock');
     expect(inverseBadHtml).toMatch(/class="[^"]*tagWarn[^"]*"[^>]*>[^<]*×200%/);
     expect(inverseBadHtml).toMatch(/class="[^"]*tagOk[^"]*"[^>]*>[^<]*\+12\.5%/);
+  });
+
+  it('multi_own reflects queued pause-plan activates, deactivates, and cancels while paused', () => {
+    const multiDef = def('multi_own');
+    const MultiOwnViewComp = multiDef.View as ComponentType<{
+      readonly view: MultiOwnView;
+      readonly ctx: unknown;
+    }>;
+    const structures: ConstructionStructures = {
+      handles: Float64Array.from([10, 11]),
+      kind: Uint16Array.from([TURRET.index, DEPOT.index]),
+      x: Uint16Array.from([2, 6]),
+      y: Uint16Array.from([2, 6]),
+      faction: Uint16Array.from([OBSERVER, OBSERVER]),
+      state: Uint8Array.from([STATE_BLUEPRINT, STATE_WAITING]),
+      progressBp: Uint16Array.from([0, 0]),
+      hpBp: Uint16Array.from([10000, 10000]),
+      paidCostBp: Uint32Array.from([10000, 10000]),
+    };
+    const snap = makeSnapshot({ [StructuresChannel.id]: structures });
+    const view = multiDef.resolve({
+      db,
+      map,
+      snapshot: snap,
+      subject: { kind: 'multi_own', count: 2 },
+      selected: new Set([10, 11]),
+      inspection: null,
+      isHostile,
+    }) as MultiOwnView | null;
+    expect(view).not.toBeNull();
+    if (view === null) {
+      return;
+    }
+
+    const dummyCtx = {
+      db,
+      actions: {
+        isPinned: true,
+        canActivate: true,
+        canDemolish: true,
+        hasConfirm: false,
+        onActivate: () => undefined,
+        onDeactivate: () => undefined,
+        onDemolish: () => undefined,
+        onConfirmDemolish: () => undefined,
+      },
+    };
+
+    // Unpaused uses raw snapshot flags and renders both activate and deactivate buttons.
+    expect(
+      resolveMultiOwnBlueprintActions(view, {
+        paused: false,
+        cancels: [11],
+        activates: [10],
+        deactivates: [],
+      }),
+    ).toEqual({ showActivate: true, showDeactivate: true });
+    const rawHtml = renderToStaticMarkup(<MultiOwnViewComp view={view} ctx={dummyCtx} />);
+    expect(rawHtml).toContain('inspector.activate_action');
+    expect(rawHtml).toContain('inspector.deactivate_action');
+
+    // Paused with activate queued on dormant 10 and cancel queued on waiting 11: only deactivate applies.
+    expect(
+      resolveMultiOwnBlueprintActions(view, {
+        paused: true,
+        cancels: [11],
+        activates: [10],
+        deactivates: [],
+      }),
+    ).toEqual({ showActivate: false, showDeactivate: true });
+
+    // Paused with deactivate queued on waiting 11 and cancel queued on dormant 10: only activate applies.
+    expect(
+      resolveMultiOwnBlueprintActions(view, {
+        paused: true,
+        cancels: [10],
+        activates: [],
+        deactivates: [11],
+      }),
+    ).toEqual({ showActivate: true, showDeactivate: false });
   });
 });

@@ -5,7 +5,7 @@
 import type { EntityId, FactionId } from '../../../core/index';
 import { floorDiv } from '../../../core/index';
 import type { SystemContext } from '../../../kernel/index';
-import { Faction, OPERATIONAL_EXCLUDE } from '../../../kernel/index';
+import { Faction, OPERATIONAL_EXCLUDE, UnderConstruction } from '../../../kernel/index';
 import { Mover, Position } from '../../movement/sim/index';
 import {
   LogisticsLoad,
@@ -68,11 +68,15 @@ function applySlotRates(ctx: SystemContext, store: CargoView, faction: number, t
       continue;
     }
     store.bottleneck[id] = 0;
+    const uc = ctx.has(UnderConstruction, id as EntityId);
     for (let i = 0; i < CARGO_SLOTS; i++) {
       if (sget(store, 'cargo', i, id) === EMPTY_CARGO) {
         continue;
       }
       sset(store, 'flags', i, id, sget(store, 'flags', i, id) & ~SLOT_FROM_RESERVE);
+      if (uc) {
+        continue;
+      }
       const cap = sget(store, 'cap', i, id);
       const amt = sget(store, 'amt', i, id);
       const baseRate = sget(store, 'rate', i, id);

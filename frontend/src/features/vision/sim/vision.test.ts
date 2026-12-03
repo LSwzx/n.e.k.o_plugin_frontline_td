@@ -95,6 +95,57 @@ describe('vision memory (M5 batch B)', () => {
     expect(structureKinds(w.memory(F1), DEPOT.index)).toBe(0);
   });
 
+  it('keeps an unscouted dead memory row isolated when a newly visible structure recycles its entity id (ADR 0040)', () => {
+    // F1 scout1 at (25,30) sees F2 depot A at (30,30); F1 scout2 spawns at (4,4) watching (5,5).
+    // Tick 6: scout1 despawns -> depot A leaves sight and enters VisionMemoryChannel.
+    // Tick 12: depot A despawns unseen at (30,30).
+    // Tick 13: depot B spawns in full sight at (5,5), recycling depot A's raw EntityId.
+    // With handle-keyed vision memory, visible B must not overwrite/erase remembered A at (30,30).
+    const w = makeWorld({
+      starts: [robotStart(1, 25, 30), depotStart(2, 30, 30)],
+      extra: [
+        spawnRobot(4, 4, 2),
+        despawnFirstMover(6),
+        despawnStructure(DEPOT.index, 12),
+        spawnBareStructure(DEPOT.index, 5, 5, 13),
+      ],
+    });
+    w.run(11);
+    const memBefore = w.memory(F1);
+    expect(structureKinds(memBefore, DEPOT.index)).toBe(1);
+    expect(memBefore.x[0]).toBe(30);
+    expect(memBefore.y[0]).toBe(30);
+
+    // Run past tick 16 vision recompute (every 5 ticks: 1, 6, 11, 16).
+    w.run(7);
+    // Depot B at (5,5) is live and visible in StructuresChannel; old remembered A at (30,30) persists untouched.
+    const st = w.structures(F1);
+    expect(structureKinds(st, DEPOT.index)).toBe(1);
+    expect(st.x[0]).toBe(5);
+    const memAfter = w.memory(F1);
+    expect(structureKinds(memAfter, DEPOT.index)).toBe(1);
+    expect(memAfter.x[0]).toBe(30);
+    expect(memAfter.y[0]).toBe(30);
+
+    // Save/restore mid-state preserves identical determinism hashes.
+    const saved = w.sim.serialize();
+    const b = makeWorld({
+      starts: [robotStart(1, 25, 30), depotStart(2, 30, 30)],
+      extra: [
+        spawnRobot(4, 4, 2),
+        despawnFirstMover(6),
+        despawnStructure(DEPOT.index, 12),
+        spawnBareStructure(DEPOT.index, 5, 5, 13),
+      ],
+    });
+    const restored = restoreSimulation(b.config, b.modules, saved);
+    w.run(5);
+    for (let i = 0; i < 5; i++) {
+      restored.step();
+    }
+    expect(restored.hash()).toBe(w.sim.hash());
+  });
+
   it('drops a stale row even when the dead entity id was reused', () => {
     // The remembered depot dies unseen (tick 12) and a replacement
     // structure spawns elsewhere (tick 13) — entity ids recycle, so the

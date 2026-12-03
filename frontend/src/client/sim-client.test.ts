@@ -119,6 +119,39 @@ describe('createSimClient', () => {
     expect(useRuntimeStore.getState().stats?.tick).toBe(4);
   });
 
+  it('updates inspection and notifies subscribers on inspection message without rotating snapshots', () => {
+    const worker = fakeWorker();
+    const client = createSimClient(worker);
+    const snap1 = snapshot(1, {});
+    const snap2 = snapshot(2, {});
+    worker.emit({ kind: 'snapshot', snapshot: snap1 });
+    worker.emit({ kind: 'snapshot', snapshot: snap2 });
+    const prevBefore = client.snapshots().previous;
+    const latestBefore = client.snapshots().latest;
+
+    let notified = 0;
+    const unsub = client.subscribe(() => {
+      notified += 1;
+    });
+    const insp = {
+      handle: 42 as unknown as NonNullable<ReturnType<typeof client.inspection>>['handle'],
+      alive: true,
+      modifiers: [],
+      sections: {},
+    };
+    worker.emit({ kind: 'inspection', inspection: insp });
+
+    expect(notified).toBe(1);
+    expect(client.inspection()).toEqual(insp);
+    expect(client.snapshots().previous).toBe(prevBefore);
+    expect(client.snapshots().latest).toBe(latestBefore);
+
+    worker.emit({ kind: 'inspection', inspection: null });
+    expect(notified).toBe(2);
+    expect(client.inspection()).toBeNull();
+    unsub();
+  });
+
   it('routes errors into the runtime store', () => {
     const worker = fakeWorker();
     createSimClient(worker);

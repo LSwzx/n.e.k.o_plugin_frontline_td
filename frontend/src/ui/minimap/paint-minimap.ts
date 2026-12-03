@@ -20,6 +20,7 @@ export function isMinimapAnimating(params: {
   snapshot: Snapshot | null;
   isHostile: (observer: number, faction: number) => boolean;
   marks: readonly MinimapMarkDef[];
+  paused?: boolean;
   captureMode?: boolean;
 }): boolean {
   if (params.captureMode === true) {
@@ -30,6 +31,9 @@ export function isMinimapAnimating(params: {
     if (age >= 0 && age < MOVE_MARKER_MS) {
       return true;
     }
+  }
+  if (params.paused === true) {
+    return false;
   }
   for (const def of params.marks) {
     if (def.isAnimating?.({ snapshot: params.snapshot, isHostile: params.isHostile }) === true) {

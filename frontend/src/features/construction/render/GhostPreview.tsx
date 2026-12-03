@@ -24,21 +24,11 @@ import { bindGeometry, useGpuResource } from '../../../render/use-gpu-resource';
 import { terrainY } from '../../../client/world';
 import { WeaponRange } from '../../combat/protocol';
 import { STATE_OPERATIONAL, StructuresChannel } from '../protocol';
-import {
-  checkRange,
-  evaluateFootprintCells,
-  makePlacementView,
-  type PlacementRule,
-} from '../rules/index';
+import { evaluateFootprintCells, evaluatePlacement } from '../rules/index';
 import { createSilhouetteGeometries, type SilhouetteGeometries } from './structure-geometries';
 import { commitMeshBuffers, structureKindHeight } from './structure-gpu';
 import { renderNowMs } from '../../../client/capture-mode';
-import {
-  isContentUnlocked,
-  readChannel,
-  snapshotFactionStat,
-  type Snapshot,
-} from '../../../core/index';
+import { readChannel, snapshotFactionStat, type Snapshot } from '../../../core/index';
 import { freedHandlesForSnapshot, usePausePlanStore } from '../ui/pause-plan';
 
 const ATTACH_MATERIAL = 'material';
@@ -161,31 +151,26 @@ function updateGhostFrame(t: GhostFrameTargets): void {
     cache.cancels !== plan.cancels
   ) {
     const freedHandles = freedHandlesForSnapshot(snapshot, snapshot.observer, plan.cancels);
-    const view = makePlacementView(
-      t.db,
-      t.map,
+    const evaluation = evaluatePlacement({
+      db: t.db,
+      map: t.map,
       snapshot,
-      snapshot.observer,
-      (f) => t.isHostile(snapshot.observer, f),
-      pending,
-      { blueprint: shift, freedHandles },
-    );
-    const rule: PlacementRule = {
-      w,
-      h,
-      node: kind.node !== undefined,
-      connect: kind.node?.connect ?? 0,
-      requiresDeposit: kind.requiresDeposit ?? -1,
-    };
-    const unlocked = isContentUnlocked(snapshot, kind.requiresUnlock);
-    const rangeOk = shift || checkRange(rule, tx, ty, view) === 'ok';
+      observer: snapshot.observer,
+      kind,
+      x: tx,
+      y: ty,
+      blueprint: shift,
+      isHostile: (f) => t.isHostile(snapshot.observer, f),
+      extraReservations: pending,
+      freedHandles,
+    });
     const count = evaluateFootprintCells(
-      rule,
+      evaluation.rule,
       tx,
       ty,
-      view,
+      evaluation.view,
       snapshot,
-      { blueprint: shift, unlocked, rangeOk },
+      { blueprint: shift, unlocked: evaluation.unlocked, rangeOk: evaluation.rangeOk },
       t.cellScratch,
     );
     let idx = 0;

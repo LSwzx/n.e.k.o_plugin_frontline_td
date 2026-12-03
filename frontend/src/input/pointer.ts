@@ -54,6 +54,7 @@ interface PointerTarget {
   removeEventListener(type: string, listener: EventListener): void;
   setPointerCapture?(pointerId: number): void;
   releasePointerCapture?(pointerId: number): void;
+  hasPointerCapture?(pointerId: number): boolean;
 }
 
 export interface PointerContext {
@@ -67,6 +68,9 @@ export interface PointerOptions {
   // Receives the 'blur' listener that cancels an in-flight drag when the
   // window loses focus; defaults to `window` when available.
   blurTarget?: PointerTarget | null;
+  // When true, pointer/wheel interactions are suppressed and any in-flight
+  // drag/capture is aborted so modals or ended matches never leak input.
+  isBlocked?: () => boolean;
 }
 
 // The dispatch callback receives fully-formed intents; the live box rect
@@ -77,8 +81,9 @@ export function installPointer(
   onBox: (box: { x0: number; y0: number; x1: number; y1: number } | null) => void,
   getPos: (event: PointLike) => { x: number; y: number },
   options: PointerOptions = {},
-): () => void {
+): { readonly detach: () => void; readonly cancel: () => void } {
   let downButton = -1;
+  let activePointerId: number | null = null;
   let downX = 0;
   let downY = 0;
   let lastX = 0;
@@ -91,11 +96,29 @@ export function installPointer(
   const currentContext = (): PointerContext =>
     options.getContext?.() ?? { mode: 'command', tool: 'none' };
 
+  const blocked = (): boolean => options.isBlocked?.() === true;
+
+  const releaseCapture = (): void => {
+    if (activePointerId === null) {
+      return;
+    }
+    const id = activePointerId;
+    activePointerId = null;
+    try {
+      if (target.hasPointerCapture === undefined || target.hasPointerCapture(id)) {
+        target.releasePointerCapture?.(id);
+      }
+    } catch {
+      // Ignore synthetic or already-released pointer captures.
+    }
+  };
+
   const resetDrag = (): void => {
     downButton = -1;
     boxing = false;
     panning = false;
     orbiting = false;
+    releaseCapture();
     onBox(null);
     if (leftWhileDown) {
       leftWhileDown = false;
@@ -104,6 +127,12 @@ export function installPointer(
   };
 
   const down = (event: PointerEventLike): void => {
+    if (blocked()) {
+      if (downButton !== -1 || activePointerId !== null) {
+        resetDrag();
+      }
+      return;
+    }
     if (downButton !== -1) {
       return;
     }
@@ -120,9 +149,14 @@ export function installPointer(
     panning = isCameraButton && event.shiftKey;
     orbiting = isCameraButton && !event.shiftKey;
     if (event.pointerId !== undefined) {
+      activePointerId = event.pointerId;
       // Capture keeps move/up events flowing to this element even when
       // the pointer leaves the canvas mid-drag.
-      target.setPointerCapture?.(event.pointerId);
+      try {
+        target.setPointerCapture?.(event.pointerId);
+      } catch {
+        // Ignore synthetic events without an active pointer.
+      }
     }
     if (event.button === 1 || event.button === 2 || isAltLeft) {
       event.preventDefault();
@@ -137,6 +171,12 @@ export function installPointer(
   };
 
   const move = (event: PointerEventLike): void => {
+    if (blocked()) {
+      if (downButton !== -1 || activePointerId !== null) {
+        resetDrag();
+      }
+      return;
+    }
     leftWhileDown = false;
     const pos = getPos(event);
     if (downButton === -1) {
@@ -172,6 +212,12 @@ export function installPointer(
   };
 
   const up = (event: PointerEventLike): void => {
+    if (blocked()) {
+      if (downButton !== -1 || activePointerId !== null) {
+        resetDrag();
+      }
+      return;
+    }
     if (event.button !== downButton) {
       return;
     }
@@ -218,13 +264,16 @@ export function installPointer(
   };
 
   // Aborts an in-flight drag without emitting select.box — pointer
-  // cancel/lost capture (touch pre-empted, capture released early) and
-  // window blur all land here.
+  // cancel/lost capture (touch pre-empted, capture released early),
+  // window blur, and external modal/context-loss blockers all land here.
   const cancel = (): void => {
     resetDrag();
   };
 
   const wheel = (event: WheelEventLike): void => {
+    if (blocked()) {
+      return;
+    }
     event.preventDefault();
     const pos = getPos(event);
     dispatch({ kind: 'camera.zoom', delta: event.deltaY > 0 ? 0.2 : -0.2, x: pos.x, y: pos.y });
@@ -268,16 +317,20 @@ export function installPointer(
   target.addEventListener('wheel', wheelListener, { passive: false });
   target.addEventListener('contextmenu', contextListener);
   blurTarget?.addEventListener('blur', cancelListener);
-  return () => {
-    target.removeEventListener('pointerdown', downListener);
-    target.removeEventListener('pointerenter', enterListener);
-    target.removeEventListener('pointermove', moveListener);
-    target.removeEventListener('pointerup', upListener);
-    target.removeEventListener('pointercancel', cancelListener);
-    target.removeEventListener('lostpointercapture', cancelListener);
-    target.removeEventListener('pointerleave', leaveListener);
-    target.removeEventListener('wheel', wheelListener);
-    target.removeEventListener('contextmenu', contextListener);
-    blurTarget?.removeEventListener('blur', cancelListener);
+  return {
+    cancel,
+    detach() {
+      cancel();
+      target.removeEventListener('pointerdown', downListener);
+      target.removeEventListener('pointerenter', enterListener);
+      target.removeEventListener('pointermove', moveListener);
+      target.removeEventListener('pointerup', upListener);
+      target.removeEventListener('pointercancel', cancelListener);
+      target.removeEventListener('lostpointercapture', cancelListener);
+      target.removeEventListener('pointerleave', leaveListener);
+      target.removeEventListener('wheel', wheelListener);
+      target.removeEventListener('contextmenu', contextListener);
+      blurTarget?.removeEventListener('blur', cancelListener);
+    },
   };
 }

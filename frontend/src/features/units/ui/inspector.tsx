@@ -10,10 +10,14 @@ import {
   snapshotFactionStat,
   type Inspection,
 } from '../../../core/index';
+import { useKeybindingStore } from '../../../client/keybinding-store';
+import { useRuntimeStore } from '../../../client/runtime-store';
+import { formatActionKeys } from '../../../input/keymap';
 import type { CombatInspection } from '../../combat/protocol';
 import { COMBAT_INSPECTOR_ID, MaxHealth } from '../../combat/protocol';
 import { CombatSection } from '../../combat/ui/index';
 import { STATE_BLUEPRINT, STATE_WAITING, StructuresChannel } from '../../construction/protocol';
+import { usePausePlanStore } from '../../construction/ui/index';
 import type { LogisticsInspection } from '../../logistics/protocol';
 import { LOGISTICS_INSPECTOR_ID } from '../../logistics/protocol';
 import { LogisticsSection } from '../../logistics/ui/index';
@@ -37,12 +41,55 @@ interface MultiOwnBreakdownItem {
   count: number;
 }
 
+interface MultiOwnBlueprintItem {
+  handle: number;
+  state: number;
+}
+
 export interface MultiOwnView {
   kind: 'multi_own';
   count: number;
   hasDormantBlueprint: boolean;
   hasWaitingBlueprint: boolean;
+  blueprints: MultiOwnBlueprintItem[];
   breakdown: MultiOwnBreakdownItem[];
+}
+
+export function resolveMultiOwnBlueprintActions(
+  view: Pick<MultiOwnView, 'hasDormantBlueprint' | 'hasWaitingBlueprint' | 'blueprints'>,
+  pauseState: {
+    paused: boolean;
+    cancels: readonly number[];
+    activates: readonly number[];
+    deactivates: readonly number[];
+  },
+): { showActivate: boolean; showDeactivate: boolean } {
+  if (!pauseState.paused || view.blueprints.length === 0) {
+    return {
+      showActivate: view.hasDormantBlueprint,
+      showDeactivate: view.hasWaitingBlueprint,
+    };
+  }
+  const cancelSet = new Set(pauseState.cancels);
+  const activateSet = new Set(pauseState.activates);
+  const deactivateSet = new Set(pauseState.deactivates);
+  let showActivate = false;
+  let showDeactivate = false;
+  for (const bp of view.blueprints) {
+    if (cancelSet.has(bp.handle)) {
+      continue;
+    }
+    if (activateSet.has(bp.handle)) {
+      showDeactivate = true;
+    } else if (deactivateSet.has(bp.handle)) {
+      showActivate = true;
+    } else if (bp.state === STATE_BLUEPRINT) {
+      showActivate = true;
+    } else if (bp.state === STATE_WAITING) {
+      showDeactivate = true;
+    }
+  }
+  return { showActivate, showDeactivate };
 }
 
 export interface OwnUnitView {
@@ -92,16 +139,20 @@ const multiOwn = defineInspectorSubject({
     }
     let hasDormantBlueprint = false;
     let hasWaitingBlueprint = false;
+    const blueprints: MultiOwnBlueprintItem[] = [];
     if (structures !== undefined) {
       for (let i = 0; i < structures.handles.length; i++) {
-        if (selected.has(structures.handles[i] ?? 0)) {
+        const handle = structures.handles[i] ?? 0;
+        if (selected.has(handle)) {
           const contentId = db.structures.byIndex(structures.kind[i] ?? 0)?.id ?? 'unknown';
           structureCounts.set(contentId, (structureCounts.get(contentId) ?? 0) + 1);
           const st = structures.state[i] ?? 0;
           if (st === STATE_BLUEPRINT) {
             hasDormantBlueprint = true;
+            blueprints.push({ handle, state: st });
           } else if (st === STATE_WAITING) {
             hasWaitingBlueprint = true;
+            blueprints.push({ handle, state: st });
           }
         }
       }
@@ -124,6 +175,7 @@ const multiOwn = defineInspectorSubject({
       count: selected.size > 0 ? selected.size : subject.count,
       hasDormantBlueprint,
       hasWaitingBlueprint,
+      blueprints,
       breakdown,
     };
   },
@@ -136,6 +188,22 @@ const multiOwn = defineInspectorSubject({
   View({ view, ctx }) {
     const { t } = useTranslation();
     const actions = ctx.actions;
+    const paused = useRuntimeStore((s) => s.stats?.paused === true);
+    const resolvedBindings = useKeybindingStore((s) => s.resolved);
+    const activateKeys = formatActionKeys(resolvedBindings, 'build.activate');
+    const demolishKeys = formatActionKeys(resolvedBindings, 'build.demolish');
+    const multiHint = t('panel.multi_hint').replace(/\bG\b|C\/Del/g, (token) =>
+      token === 'G' ? activateKeys : demolishKeys,
+    );
+    const cancels = usePausePlanStore((s) => s.cancels);
+    const activates = usePausePlanStore((s) => s.activates);
+    const deactivates = usePausePlanStore((s) => s.deactivates);
+    const { showActivate, showDeactivate } = resolveMultiOwnBlueprintActions(view, {
+      paused,
+      cancels,
+      activates,
+      deactivates,
+    });
     return (
       <>
         {view.breakdown.map((item) => {
@@ -151,11 +219,11 @@ const multiOwn = defineInspectorSubject({
         })}
         <InspectorActions
           actions={actions}
-          showActivate={actions.canActivate && view.hasDormantBlueprint}
-          showDeactivate={actions.canActivate && view.hasWaitingBlueprint}
+          showActivate={actions.canActivate && showActivate}
+          showDeactivate={actions.canActivate && showDeactivate}
           showDemolish={actions.canDemolish}
         />
-        <div className={styles['mutedText']}>{t('panel.multi_hint')}</div>
+        <div className={styles['mutedText']}>{multiHint}</div>
       </>
     );
   },

@@ -12,6 +12,20 @@
   grid-template-rows: minmax(0, 1fr);
   gap: var(--space-2);
   padding: var(--space-3);
+  transition:
+    opacity 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    filter 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.receded {
+  opacity: 0.14;
+  filter: blur(1.5px) saturate(0.75);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shell {
+    transition: none;
+  }
 }
 
 .colLeft,

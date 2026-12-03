@@ -263,8 +263,8 @@
 | `checkRange` | function |  |
 | `classifyCancelSelection` | function | Classify selected handles into cancellable targets, operational buildings that require demolition confirmation, and aggregated demolition refunds. |
 | `evaluateFootprintCells` | function |  |
+| `evaluatePlacement` | function |  |
 | `FOOTPRINT_CODES` | const |  |
-| `hasUnitsInFootprint` | function |  |
 | `makePlacementView` | function |  |
 | `PlacementRule` | interface |  |
 | `PlacementView` | interface |  |
@@ -284,13 +284,17 @@
 
 | 名称 | 种类 | 说明 |
 |---|---|---|
+| `activateSelectedBlueprints` | function |  |
 | `constructionCanvasIntents` | const |  |
 | `constructionInspectorSubjects` | const |  |
 | `constructionMinimapMarks` | const |  |
 | `createConstructionHudPanels` | function |  |
-| `findOverlappingDraftIdForHandle` | function | Returns the first unflushed draft id overlapping `handle`'s footprint in `snapshot`. |
+| `deactivateSelectedBlueprints` | function |  |
 | `findOwnStructureAt` | function | Own structure whose footprint contains (x, y) — also used by selection's pickAt through the ui index. |
+| `handleDemolishPress` | function |  |
 | `pickDemolishableByRay` | function |  |
+| `rebuildAllBlueprints` | function |  |
+| `submitOrQueueCancel` | function |  |
 | `subscribeGhostSync` | function |  |
 | `ThumbnailRenderer` | type |  |
 | `usePausePlanStore` | const |  |
@@ -369,6 +373,7 @@
 | `LogisticsModule` | interface |  |
 | `LogisticsNode` | component def | connect: max link path cost in cost units (cell = 10); service: coverage radius in cells; w/h: structure footprint (B1 uses it for link rings). |
 | `PowerOutModifier` | modifier def |  |
+| `readLiveSlot` | function | Read live slot capacity and clamped amount from a CargoStore without waiting for Logistics' Phase-7 epoch sync (ADR 0067 / Phase 1-6 callers). |
 | `roadSegmentParts` | function | Road-segment parts (E1): construction-class site slots for the segment's material cost and a FixedAttach pinning it to the project's upstream node. |
 | `sget` | function |  |
 | `structureParts` | function | Structure spawn parts for the two phases. |

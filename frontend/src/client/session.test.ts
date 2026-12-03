@@ -61,7 +61,8 @@ describe('resetClientState', () => {
     const ui = useUiStore.getState();
     expect(ui.debugPanelOpen).toBe(false);
     expect(ui.gpuPerObject).toBe(false);
-    expect(ui.info2d).toBe(true);
+    // Persisted user preferences (info2d, grassDensity) survive match restarts.
+    expect(ui.info2d).toBe(false);
     expect(ui.hiddenSceneLayers.size).toBe(0);
     expect(ui.grassDensity).toBe(0.5);
     expect(ui.logisticsOverlay).toBe(false);

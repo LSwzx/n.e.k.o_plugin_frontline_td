@@ -73,7 +73,7 @@ export interface LinkPath {
   // Current road level per cell (parallel to cells).
   roads: number[];
   upstream: number;
-  // Endpoint node entity ids (link.a / link.b) for dedupe.
+  // Endpoint node entity handles (link.a / link.b) for dedupe (ADR 0040).
   nodeA: number;
   nodeB: number;
 }
@@ -120,7 +120,9 @@ export function linkPath(
     cum[k] = (cum[k - 1] ?? 0) + step;
   }
   const upstream = ctx.handleOf(topo.nodes[upstreamIdx]?.id as EntityId);
-  if (upstream === null) {
+  const handleA = ctx.handleOf(topo.nodes[link.a]?.id as EntityId);
+  const handleB = ctx.handleOf(topo.nodes[link.b]?.id as EntityId);
+  if (upstream === null || handleA === null || handleB === null) {
     return null;
   }
   return {
@@ -129,8 +131,8 @@ export function linkPath(
     cum,
     roads: cells.map((c) => env.roads[c] ?? 0),
     upstream: Number(upstream),
-    nodeA: topo.nodes[link.a]?.id ?? 0,
-    nodeB: topo.nodes[link.b]?.id ?? 0,
+    nodeA: Number(handleA),
+    nodeB: Number(handleB),
   };
 }
 

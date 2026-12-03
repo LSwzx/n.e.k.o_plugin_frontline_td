@@ -158,23 +158,34 @@ export const downloadBanBlock: Linter.Config = {
 // PURITY_ZONES and is the single intentional asset-loader / host-bridge
 // boundary where `fetch` + Web Crypto SHA-256 verification (ADR 0023 D-1) run
 // before verified data enters `content/`.
+const NETWORK_MESSAGE = 'Network access is allowed only in src/host/ (ADR 0023).';
+const NETWORK_GLOBAL_NAMES = [
+  'fetch',
+  'XMLHttpRequest',
+  'WebSocket',
+  'EventSource',
+  'importScripts',
+] as const;
+const NETWORK_GLOBAL_HOSTS = ['window', 'globalThis', 'self'] as const;
+
 export const networkGlobalsBlock: Linter.Config = {
   files: ['src/**/*.{ts,tsx}'],
   ignores: [...PURITY_ZONES, `!${MODE_UI}`, 'src/host/**/*.{ts,tsx}'],
   rules: {
     'no-restricted-globals': [
       'error',
-      { name: 'fetch', message: 'Network access is allowed only in src/host/ (ADR 0023).' },
-      {
-        name: 'XMLHttpRequest',
-        message: 'Network access is allowed only in src/host/ (ADR 0023).',
-      },
-      { name: 'WebSocket', message: 'Network access is allowed only in src/host/ (ADR 0023).' },
-      { name: 'EventSource', message: 'Network access is allowed only in src/host/ (ADR 0023).' },
-      {
-        name: 'importScripts',
-        message: 'Network access is allowed only in src/host/ (ADR 0023).',
-      },
+      ...NETWORK_GLOBAL_NAMES.map((name) => ({ name, message: NETWORK_MESSAGE })),
+    ],
+    'no-restricted-properties': [
+      'error',
+      ...NETWORK_GLOBAL_HOSTS.flatMap((object) =>
+        NETWORK_GLOBAL_NAMES.map((property) => ({
+          object,
+          property,
+          message: NETWORK_MESSAGE,
+        })),
+      ),
+      { object: 'navigator', property: 'sendBeacon', message: NETWORK_MESSAGE },
     ],
   },
 };
@@ -194,7 +205,7 @@ export const i18nextJsxBlock: Linter.Config = {
 // ADR 0023 download ban when flat config merges no-restricted-syntax.
 export const renderCullingBlock: Linter.Config = {
   files: ['src/**/*.tsx'],
-  ignores: ['src/**/*.test.tsx'],
+  ignores: ['src/**/*.test.tsx', ...PURITY_ZONES, `!${MODE_UI}`],
   rules: {
     'no-restricted-syntax': [
       'error',

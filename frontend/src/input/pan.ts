@@ -1,25 +1,10 @@
-// Held-key camera navigation (M2 C5, ADR 0060): WASD + arrow keys pan
-// continuously and Q / E rotate horizontal yaw while held. The tracker keeps
-// a pressed-key set and exposes panVector() / yawDelta(); the camera rig
-// reads both every frame.
-// Why Not Map instead of plain record: `KeyboardEvent.code` is a closed W3C
-// physical-key domain and `handleKeyDown` checks `Object.hasOwn` before adding
-// to `held`, so lookups in `panVector()` / `yawDelta()` never hit `Object.prototype`.
-const PAN_KEYS: Readonly<Record<string, { x: number; y: number }>> = {
-  KeyW: { x: 0, y: -1 },
-  ArrowUp: { x: 0, y: -1 },
-  KeyS: { x: 0, y: 1 },
-  ArrowDown: { x: 0, y: 1 },
-  KeyA: { x: -1, y: 0 },
-  ArrowLeft: { x: -1, y: 0 },
-  KeyD: { x: 1, y: 0 },
-  ArrowRight: { x: 1, y: 0 },
-};
+// Held-key camera navigation (M2 C5, ADR 0060/0070): WASD + arrow keys pan
+// continuously and Q / E rotate horizontal yaw while held. Reads live
+// bindings from `keymap.ts` when provided so camera keys are rebindable and
+// stop cleanly whenever a blocking modal overlay opens.
+import { resolveKeybindings, type PanBindings } from './keymap';
 
-const ROTATE_KEYS: Readonly<Record<string, number>> = {
-  KeyQ: -1,
-  KeyE: 1,
-};
+const DEFAULT_PAN_BINDINGS: PanBindings = resolveKeybindings().pan;
 
 function isTextEntryTarget(target: EventTarget | null): boolean {
   if (target === null || typeof target !== 'object') {
@@ -42,11 +27,14 @@ export interface PanTracker {
   reset(): void;
 }
 
-export function createPanTracker(): PanTracker {
+export function createPanTracker(
+  getBindings: () => PanBindings = () => DEFAULT_PAN_BINDINGS,
+): PanTracker {
   const held = new Set<string>();
   return {
     handleKeyDown(code) {
-      if (Object.hasOwn(PAN_KEYS, code) || Object.hasOwn(ROTATE_KEYS, code)) {
+      const bindings = getBindings();
+      if (Object.hasOwn(bindings.pan, code) || Object.hasOwn(bindings.rotate, code)) {
         held.add(code);
       }
     },
@@ -54,10 +42,11 @@ export function createPanTracker(): PanTracker {
       held.delete(code);
     },
     panVector() {
+      const bindings = getBindings();
       let x = 0;
       let y = 0;
       for (const code of held) {
-        const dir = PAN_KEYS[code];
+        const dir = bindings.pan[code];
         if (dir !== undefined) {
           x += dir.x;
           y += dir.y;
@@ -67,9 +56,10 @@ export function createPanTracker(): PanTracker {
       return len === 0 ? { x: 0, y: 0 } : { x: x / len, y: y / len };
     },
     yawDelta() {
+      const bindings = getBindings();
       let dir = 0;
       for (const code of held) {
-        dir += ROTATE_KEYS[code] ?? 0;
+        dir += bindings.rotate[code] ?? 0;
       }
       return dir;
     },
@@ -82,10 +72,17 @@ export function createPanTracker(): PanTracker {
 export function installPanTracking(
   target: Pick<HTMLElement, 'addEventListener' | 'removeEventListener'>,
   tracker: PanTracker,
+  isBlocked?: () => boolean,
 ): () => void {
   const down = (event: Event): void => {
     const ev = event as KeyboardEvent;
-    if (isTextEntryTarget(ev.target) || ev.ctrlKey || ev.metaKey || ev.altKey) {
+    if (
+      isBlocked?.() === true ||
+      isTextEntryTarget(ev.target) ||
+      ev.ctrlKey ||
+      ev.metaKey ||
+      ev.altKey
+    ) {
       return;
     }
     tracker.handleKeyDown(ev.code);

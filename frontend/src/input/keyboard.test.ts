@@ -219,6 +219,109 @@ describe('installKeyboard', () => {
     expect(listeners.size).toBe(0);
   });
 
+  it('blocks all game keys except Escape while modal blocker is active', () => {
+    const listeners = new Map<string, EventListener>();
+    const target = {
+      addEventListener(type: string, listener: EventListener) {
+        listeners.set(type, listener);
+      },
+      removeEventListener(type: string) {
+        listeners.delete(type);
+      },
+    };
+    let blocked = true;
+    const intents: Intent[] = [];
+    const shifts: boolean[] = [];
+    const uninstall = installKeyboard(
+      target,
+      () => 'command',
+      (i) => intents.push(i),
+      (held) => shifts.push(held),
+      undefined,
+      () => blocked,
+    );
+
+    let spacePrevented = false;
+    listeners.get('keydown')?.({
+      code: 'Space',
+      shiftKey: true,
+      repeat: false,
+      target: null,
+      preventDefault() {
+        spacePrevented = true;
+      },
+    } as unknown as Event);
+    expect(spacePrevented).toBe(false);
+    expect(intents).toEqual([]);
+    expect(shifts.at(-1)).toBe(false);
+
+    let escPrevented = false;
+    listeners.get('keydown')?.({
+      code: 'Escape',
+      repeat: false,
+      target: null,
+      preventDefault() {
+        escPrevented = true;
+      },
+    } as unknown as Event);
+    expect(escPrevented).toBe(true);
+    expect(intents).toEqual([{ kind: 'escape' }]);
+
+    blocked = false;
+    uninstall();
+  });
+
+  it('dispatches Escape while blocked even when focused on search/range inputs, unless composing', () => {
+    const listeners = new Map<string, EventListener>();
+    const target = {
+      addEventListener(type: string, listener: EventListener) {
+        listeners.set(type, listener);
+      },
+      removeEventListener(type: string) {
+        listeners.delete(type);
+      },
+    };
+    const intents: Intent[] = [];
+    const uninstall = installKeyboard(
+      target,
+      () => 'command',
+      (i) => intents.push(i),
+      undefined,
+      undefined,
+      () => true,
+    );
+
+    for (const inputType of ['search', 'range'] as const) {
+      let prevented = false;
+      listeners.get('keydown')?.({
+        code: 'Escape',
+        repeat: false,
+        isComposing: false,
+        target: { tagName: 'INPUT', type: inputType } as unknown as EventTarget,
+        preventDefault() {
+          prevented = true;
+        },
+      } as unknown as Event);
+      expect(prevented, inputType).toBe(true);
+    }
+    expect(intents).toEqual([{ kind: 'escape' }, { kind: 'escape' }]);
+
+    let composingPrevented = false;
+    listeners.get('keydown')?.({
+      code: 'Escape',
+      repeat: false,
+      isComposing: true,
+      target: { tagName: 'INPUT', type: 'search' } as unknown as EventTarget,
+      preventDefault() {
+        composingPrevented = true;
+      },
+    } as unknown as Event);
+    expect(composingPrevented).toBe(false);
+    expect(intents).toHaveLength(2);
+
+    uninstall();
+  });
+
   it('tracks shift key changes across keydown, keyup, and blur when onShiftChange is provided', () => {
     const listeners = new Map<string, EventListener>();
     const target = {

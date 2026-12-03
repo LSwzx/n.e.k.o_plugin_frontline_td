@@ -944,4 +944,66 @@ describe('squads AI', () => {
     expect(shrunk?.meanEnergyBp).toBe(10000);
     expect(shrunk?.phase).toBe('moving');
   });
+
+  it('MoveOrdered and SquadsCreate handle non-squad units safely across ID reuse (ADR 0040)', () => {
+    // Spawn and despawn an entity that carries SquadMember, then spawn a fresh
+    // non-squad robot on the recycled ID so DEV poisoning leaves squad[id]=65535.
+    const h0Box: { h: EntityHandle | null } = { h: null };
+    const recycledBox: { h: EntityHandle | null } = { h: null };
+    const recycler: SimModule = {
+      id: 'frontline_td:test.recycler',
+      install(builder) {
+        builder.system({
+          id: 'frontline_td:test.recycler.sys',
+          phase: 'cleanup',
+          run(ctx) {
+            if (ctx.tick === 1 && h0Box.h !== null) {
+              ctx.despawn(h0Box.h);
+            } else if (ctx.tick === 2) {
+              recycledBox.h = ctx.spawn([
+                [Faction, { id: 1 }],
+                [InWorld],
+                ...robotInit(ROBOT, 8, 4),
+              ]);
+            }
+          },
+        });
+      },
+    };
+    const w = world({
+      entities: [{ parts: robotInit(ROBOT, 4, 4), faction: 1 }],
+      extraModules: [recycler],
+    });
+    const firstHandle = w.handles[0];
+    expect(firstHandle).toBeDefined();
+    if (firstHandle === undefined) {
+      return;
+    }
+    h0Box.h = firstHandle;
+    w.issue('frontline_td:squads.create', { units: [Number(firstHandle)] });
+    w.sim.step(); // tick 0: creates squad 1 with firstHandle
+    w.sim.step(); // tick 1: despawns firstHandle
+    w.sim.step(); // tick 2: spawns recycled non-squad robot on same raw ID
+
+    const recycled = recycledBox.h;
+    expect(recycled).not.toBeNull();
+    if (recycled === null) {
+      return;
+    }
+
+    // Direct MoveCommand on recycled non-squad unit must not write unowned SquadMember[id]=0.
+    w.issue(MoveCommand.type, {
+      units: [Number(recycled)],
+      x: 10,
+      y: 4,
+    });
+    w.sim.step();
+    w.sim.step();
+
+    // Creating a squad with the recycled non-squad unit succeeds cleanly under DEV poisoning.
+    w.issue('frontline_td:squads.create', { units: [Number(recycled)] });
+    w.sim.step();
+    w.sim.step();
+    expect(squad(w, 2)?.members).toEqual([Number(recycled)]);
+  });
 });

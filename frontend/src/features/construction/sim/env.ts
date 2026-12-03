@@ -117,6 +117,9 @@ export interface ConstructionEnv {
   // at tick end, so a second cancel or death in the same tick would
   // otherwise miss demolition status. Cleared in capture_fog after cleanup.
   pendingDemolish: Set<number>;
+  // Sites cancelled this tick (despawn lands at tick end). Cleared with
+  // pendingDemolish so same-tick Cancel -> Place under gray fog sees the freed cells.
+  pendingDespawn: Set<number>;
   // Serialized road projects keyed by a monotonically increasing id
   // (referenced by RoadSegment.project); the counter is serialized with
   // the state and finished projects are deleted so it never grows.
@@ -148,7 +151,7 @@ export function ownStructureAt(
   const fac = ctx.read(Faction);
   const cons = ctx.read(Construction);
   for (const id of ctx.query([Structure, Faction, InWorld])) {
-    if ((fac.id[id] ?? 0) !== faction) {
+    if ((fac.id[id] ?? 0) !== faction || env.pendingDespawn.has(id)) {
       continue;
     }
     if (
@@ -182,7 +185,7 @@ function ownDemolishingAt(
   const fac = ctx.read(Faction);
   const cons = ctx.read(Construction);
   for (const id of ctx.query([Structure, Faction, InWorld])) {
-    if ((fac.id[id] ?? 0) !== faction) {
+    if ((fac.id[id] ?? 0) !== faction || env.pendingDespawn.has(id)) {
       continue;
     }
     const isDemolish =
@@ -225,11 +228,11 @@ export function placementView(
     heightAt: (x, y) => terrain.heightAt(x, y),
     isRamp: (x, y) => terrain.isRamp(x, y),
     blocked: (x, y) => {
-      // Blueprint placement under gray fog must not read raw global terrain.blocked()
-      // for unseen cells — match observer-known occupancy (own + VisionMemory).
-      if (allowOwnDemolishing && visibleQuery !== undefined && !visibleQuery(ctx, faction, x, y)) {
+      // Unseen cells must never read raw global terrain.blocked() — direct and
+      // blueprint placement both match observer-known occupancy (own + VisionMemory).
+      if (visibleQuery !== undefined && !visibleQuery(ctx, faction, x, y)) {
         return (
-          ownStructureAt(env, ctx, faction, x, y, true) ||
+          ownStructureAt(env, ctx, faction, x, y, allowOwnDemolishing) ||
           (env.rememberedOccupied?.(ctx, faction, x, y) ?? false)
         );
       }

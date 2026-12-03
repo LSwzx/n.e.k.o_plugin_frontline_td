@@ -161,3 +161,66 @@ export function IconSwap({ size = SIZE, className }: IconProps) {
     </svg>
   );
 }
+
+// System menu (three horizontal bars).
+export function IconMenu({ size = SIZE, className }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" className={className} aria-hidden="true">
+      <path d="M2.5 4h11v1.6h-11Zm0 3.2h11v1.6h-11Zm0 3.2h11V12h-11Z" fill="currentColor" />
+    </svg>
+  );
+}
+
+// Back chevron.
+export function IconChevronLeft({ size = SIZE, className }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" className={className} aria-hidden="true">
+      <path d="M10.2 3.2 5.4 8l4.8 4.8-1.2 1.2L3 8l6-6Z" fill="currentColor" />
+    </svg>
+  );
+}
+
+// Forward chevron.
+export function IconChevronRight({ size = SIZE, className }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" className={className} aria-hidden="true">
+      <path d="M5.8 3.2 10.6 8l-4.8 4.8 1.2 1.2L13 8 7 2Z" fill="currentColor" />
+    </svg>
+  );
+}
+
+// Search magnifier glyph.
+export function IconSearch({ size = SIZE, className }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" className={className} aria-hidden="true">
+      <circle cx="7" cy="7" r="4.3" fill="none" stroke="currentColor" strokeWidth="1.5" />
+      <path
+        d="M10.2 10.2 13.6 13.6"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
+// Close cross (clear optional keybinding slot).
+export function IconClose({ size = SIZE, className }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" className={className} aria-hidden="true">
+      <path
+        d="M4.2 3.1 8 6.9l3.8-3.8 1.1 1.1L9.1 8l3.8 3.8-1.1 1.1L8 9.1l-3.8 3.8-1.1-1.1L6.9 8 3.1 4.2Z"
+        fill="currentColor"
+      />
+    </svg>
+  );
+}
+
+// Plus sign (add secondary keybinding slot).
+export function IconPlus({ size = SIZE, className }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" className={className} aria-hidden="true">
+      <path d="M7.2 3h1.6v4.2H13v1.6H8.8V13H7.2V8.8H3V7.2h4.2Z" fill="currentColor" />
+    </svg>
+  );
+}

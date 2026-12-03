@@ -5,7 +5,7 @@
 // rebuilding on every use).
 import { floorDiv } from '../../../core/index';
 import type { EntityId } from '../../../core/index';
-import { Faction, InWorld, UnderConstruction } from '../../../kernel/index';
+import { Faction, InWorld, OPERATIONAL_EXCLUDE, UnderConstruction } from '../../../kernel/index';
 import type { SystemContext } from '../../../kernel/index';
 import { Position } from '../../movement/sim/index';
 import { CARGO_RESERVE, SLOT_EXPORT, SLOT_SITE } from '../protocol';
@@ -100,7 +100,7 @@ export function collectExports(
 ): ExportSlot[] {
   const fac = ctx.read(Faction);
   const out: ExportSlot[] = [];
-  for (const id of ctx.query([CargoStore, Faction, InWorld])) {
+  for (const id of ctx.query([CargoStore, Faction, InWorld], OPERATIONAL_EXCLUDE)) {
     if ((fac.id[id] ?? 0) !== faction) {
       continue;
     }

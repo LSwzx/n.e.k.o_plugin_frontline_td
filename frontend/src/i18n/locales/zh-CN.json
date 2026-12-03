@@ -76,7 +76,7 @@
       "place": "放置 {{name}} · 点击建造 / Shift+点击蓝图 / 右键或 Esc 退出",
       "demolish": "拆除工具 · 点击己方建筑或路段拆除 / 右键或 Esc 退出",
       "road": "道路工具 · 点击路段延伸 / Shift+点击单选 / Enter 下单 / 右键或 Esc 退出",
-      "exit": "退出 (Esc)"
+      "exit": "退出"
     },
     "demolish_confirm_prompt": "确认拆除 {{count}} 个运转中建筑？再按 C/Del 或点击确认",
     "demolish_confirm_btn": "确认拆除",
@@ -142,6 +142,103 @@
       "road_toggle_link": "单选 / 取消单段链路",
       "road_confirm": "提交道路升级订单"
     }
+  },
+  "menu": {
+    "open": "系统菜单",
+    "open_hint": "系统菜单 (Esc)",
+    "paused_title": "已暂停",
+    "resume": "继续游戏",
+    "return_tactical_pause": "返回战术暂停",
+    "settings": "系统设置",
+    "restart": "重新开始本局",
+    "restart_confirm_hint": "确定要放弃当前战局并重新开始吗？",
+    "restart_confirm_btn": "确认重开",
+    "cancel": "取消",
+    "pending_drafts": "含 {{count}} 项未提交规划",
+    "status_tactical_pause": "战术暂停中"
+  },
+  "settings": {
+    "title": "系统设置",
+    "close": "关闭",
+    "back_to_pause": "暂停",
+    "reset_section": "恢复默认",
+    "tab": {
+      "general": "常规与显示",
+      "graphics": "画面与性能",
+      "controls": "键位与操控"
+    },
+    "general": {
+      "title": "常规与显示",
+      "language": "界面语言",
+      "lang_zh": "简体中文",
+      "lang_en": "English",
+      "display_mode": "面板显示模式",
+      "display_normal": "标准",
+      "display_focus": "专注"
+    },
+    "graphics": {
+      "title": "画面与性能",
+      "group_lighting": "画面效果",
+      "group_terrain": "地表与渲染",
+      "preset": "画质预设",
+      "preset_low": "流畅",
+      "preset_medium": "均衡",
+      "preset_high": "高画质",
+      "preset_custom": "自定义",
+      "n8ao_label": "环境光遮蔽 · N8AO",
+      "bloom_label": "泛光 · Bloom",
+      "smaa_label": "抗锯齿 · SMAA",
+      "shadows_label": "实时阴影",
+      "dpr_label": "分辨率上限"
+    },
+    "controls": {
+      "title": "键位与操控"
+    }
+  },
+  "keybindings": {
+    "filter": {
+      "global": "全局",
+      "camera": "镜头"
+    },
+    "action": {
+      "speed_down": "减慢游戏速度",
+      "speed_up": "加快游戏速度",
+      "mode_command": "切换至指挥模式",
+      "mode_build": "切换至建造模式",
+      "mode_logistics": "切换至物流模式",
+      "pan_up": "镜头向上平移",
+      "pan_down": "镜头向下平移",
+      "pan_left": "镜头向左平移",
+      "pan_right": "镜头向右平移",
+      "rotate_ccw": "逆时针旋转镜头",
+      "rotate_cw": "顺时针旋转镜头"
+    },
+    "search_placeholder": "搜索动作、功能或按键…",
+    "search_clear": "清空搜索",
+    "col_action": "动作名称",
+    "col_slots": "绑定键位（1 主 2 副）",
+    "col_ops": "操作",
+    "squad_group_title": "小队编组与选择（1–9 号位）",
+    "squad_group_count": "共 {{count}} 项",
+    "expand": "展开",
+    "collapse": "收起",
+    "no_matches": "没有匹配的键位动作",
+    "press": "请按键…",
+    "conflict": "{{key}} 已被「{{action}}」占用",
+    "reserved": "{{key}} 为系统或浏览器保留键，不能绑定",
+    "held_single_key": "镜头持续移动键仅支持单个裸键（不可带 Ctrl/Alt/Shift），当前按下了 {{key}}",
+    "reset_conflict": "默认键位当前被「{{action}}」占用",
+    "swap_btn": "一键交换",
+    "force_reset_btn": "强制恢复",
+    "locked_hint": "系统退出键锁定为 Esc",
+    "reset": "恢复默认",
+    "reset_all": "全部恢复默认",
+    "reset_all_confirm": "确认全部恢复",
+    "change_aria": "修改「{{action}}」键位",
+    "add_slot_aria": "为「{{action}}」添加备用键位",
+    "clear_slot_aria": "移除「{{action}}」的此键位",
+    "reset_action_aria": "恢复「{{action}}」默认键位",
+    "mouse_gestures": "鼠标与固定手势"
   },
   "build": {
     "category": {

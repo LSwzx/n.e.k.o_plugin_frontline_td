@@ -3,7 +3,8 @@
 // project end with paved cells kept, and save/restore mid-project.
 import { describe, expect, it } from 'vitest';
 import type { EntityHandle, EntityId } from '../../../core/index';
-import { Faction, restoreSimulation } from '../../../kernel/index';
+import { handleId } from '../../../core/index';
+import { Faction, InWorld, restoreSimulation } from '../../../kernel/index';
 import type { SimModule } from '../../../kernel/index';
 import { CombatDied } from '../../combat/protocol';
 import { ROAD_LAYER_ID } from '../../logistics/protocol';
@@ -238,5 +239,62 @@ describe('construction.upgrade_links', () => {
     expect([...rb.segments.handles]).toEqual([...ra.segments.handles]);
     expect([...rb.projects.cells]).toEqual([...ra.projects.cells]);
     expect([...rb.projects.built]).toEqual([...ra.projects.built]);
+  });
+
+  it('does not block upgrading a link whose new station recycles an old project endpoint EntityId (ADR 0040)', () => {
+    let phase: 'idle' | 'despawn' | 'respawn' | 'done' = 'idle';
+    let oldStationHandle: EntityHandle = 0 as EntityHandle;
+    let newStationHandle: EntityHandle = 0 as EntityHandle;
+
+    const recycleStation: SimModule = {
+      id: 'frontline_td:test.recycle_station',
+      install(builder) {
+        builder.system({
+          id: 'frontline_td:test.recycle_station.step',
+          phase: 'cleanup',
+          run(ctx) {
+            if (phase === 'despawn') {
+              ctx.despawn(oldStationHandle);
+              phase = 'respawn';
+            } else if (phase === 'respawn') {
+              newStationHandle = ctx.spawn([
+                [Faction, { id: F1 }],
+                [InWorld],
+                ...structureInit(STATION, 20, 2),
+              ]);
+              phase = 'done';
+            }
+          },
+        });
+      },
+    };
+
+    const w = roadWorld({ extraModules: [recycleStation] });
+    const baseHandle = w.handles[0] ?? (0 as EntityHandle);
+    oldStationHandle = w.handles[1] ?? (0 as EntityHandle);
+    upgrade(w);
+    const seg1 = runToSegment(w);
+    expect(seg1).toBeGreaterThan(0);
+
+    // Destroy old station -> wait one tick for cleanup & recycle -> respawn new station at (20,2).
+    phase = 'despawn';
+    run(w, 3);
+    expect(phase).toBe('done');
+    expect(Number(newStationHandle)).toBeGreaterThan(0);
+    expect(Number(newStationHandle)).not.toBe(Number(oldStationHandle));
+    expect(handleId(newStationHandle)).toBe(handleId(oldStationHandle));
+
+    // Wait a logistics cycle for topology rebuild linking baseHandle <-> newStationHandle.
+    run(w, CYCLE);
+    w.issue(UpgradeLinksCommand.type, {
+      links: [{ a: Number(baseHandle), b: Number(newStationHandle) }],
+      level: 1,
+    });
+    run(w, 2);
+    expect(w.rejections()).toEqual([]);
+    const rw = w.roadworks();
+    // Old project stays paused while the new project (with recycled EntityId but new handle) proceeds.
+    expect(rw.projects.built.length).toBe(2);
+    expect(rw.segments.handles.length).toBe(2);
   });
 });

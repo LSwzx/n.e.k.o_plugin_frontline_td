@@ -36,5 +36,6 @@ export interface RuntimeStats {
 
 export type WorkerToMain =
   | { kind: 'snapshot'; snapshot: Snapshot; inspection?: Inspection | null }
+  | { kind: 'inspection'; inspection: Inspection | null }
   | { kind: 'stats'; stats: RuntimeStats }
   | { kind: 'error'; message: string };

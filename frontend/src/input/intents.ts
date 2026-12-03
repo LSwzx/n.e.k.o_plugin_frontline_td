@@ -1,6 +1,8 @@
 // Runtime intents produced by input handling and routed by app/dispatch
 // (ADR 0048: input -> intent -> command).
-import type { PrimaryMode } from '../client/interaction-store';
+export type PrimaryMode = 'command' | 'build' | 'logistics';
+
+export type SettingsTabId = 'general' | 'graphics' | 'controls';
 
 export type Intent =
   | { kind: 'runtime.toggle_pause' }
@@ -21,6 +23,9 @@ export type Intent =
   | { kind: 'tool.exit' }
   | { kind: 'escape' }
   | { kind: 'ui.toggle_keymap_help' }
+  | { kind: 'ui.open_pause_menu' }
+  | { kind: 'ui.open_settings'; tab?: SettingsTabId }
+  | { kind: 'ui.close_system_menu' }
   | { kind: 'overlay.toggle_logistics' }
   | { kind: 'inspector.unpin' }
   // Digit hotkeys in command mode: Ctrl+digit creates a squad from the

@@ -103,8 +103,11 @@ describe('linkPath', () => {
     run(w.sim, CYCLE);
     expect(seen).not.toBeNull();
     const path = seen as unknown as LinkPath;
-    // Reversed argument order still returns warehouse-first.
+    // Reversed argument order still returns warehouse-first and EntityHandle endpoints.
     expect(path.upstream).toBe(Number(w.handles[0]));
+    expect(new Set([path.nodeA, path.nodeB])).toEqual(
+      new Set([Number(w.handles[0]), Number(w.handles[1])]),
+    );
     expect(path.cells.length).toBeGreaterThan(1);
     expect(path.cum[0]).toBe(0);
     for (let k = 1; k < path.cum.length; k++) {

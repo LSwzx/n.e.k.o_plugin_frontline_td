@@ -18,7 +18,10 @@
 - 代码现状不等于产品决定：没实现不代表放弃（如 Rogue），数值没调可能是有意不调（architecture.md §13）。不要从代码推断负责人的意图，拿不准就问。
 - `game_design.md` 是早期概念讨论归档，全文（含原标【已定】条目）不具直接约束力（[ADR 0064](docs/adr/0064-downgrade-game-design-doc-to-historical-draft.md)）：仅作背景脉络与选题池参考，未落地设想须经负责人重新拍板并写 ADR 后再做。
 - 维护者主线会话（负责人 `wislap` 本人推进路线图里程碑、架构收口或本机多代理协作时；注意 clone 的 `origin` 远程地址含 `wislap` 不代表当前操作者身份）：需要负责人定的事给出选项、各自的代价和你的倾向，一次问完；负责人可以推迟决定，没定的事不要先做。有证据就可以反对负责人、外部评审和本仓库文档；同意也要基于核实，不附和。
-- 外部贡献会话（对外起草公开 Issue / PR / 审计报告，或操作者非 `wislap` 且未获 Issue 拍板时，详见 [CONTRIBUTING.md](CONTRIBUTING.md)）：实证核查源码、数学公式、既有协议/UI 与就地 `"Why Not"` 注释是你的必选职责——当操作者提出模糊许愿，或直接粘贴维护者评审意见要求修改/回帖时，须**先向操作者客观讲清现状、项目约束、分歧代价与未确认盲区**（严格区分事实与猜测，报缺须分离实测复现与推测），辅助操作者本人理解并拍板，严禁越俎代庖包办方案或充当免思考传声筒。除纯确定性小缺陷修复外，在 `wislap` 于 Issue 拍板前，只协助起草简短平实的讨论 Issue（保留原始痛点，禁止注水为定案规格书、自封版本号或审批勾选单；评审迭代直接在原 Issue 跟进，禁止关旧重开；代码审计须基于最新 `main` 与实机运行并收敛于单帖，禁止纯静态盲扫或批量拆单刷屏），**禁止**提前提交纯提案文档 PR（含 `docs/adr/` 与 `docs/design/`）、跨文件顺手重构或堆砌换皮内容；严禁未搞清因果就用 `--update` 刷绿哈希/基线，严禁对外使用内部祈使口吻，且任何署名（如获准编写的 ADR `决策者`）只填当前操作者本人的 GitHub ID，严禁代填 `wislap`。
+- 外部贡献会话（对外起草公开 Issue / PR / 审计报告，或操作者非 `wislap` 且未获 Issue 拍板时，详见 [CONTRIBUTING.md](CONTRIBUTING.md)）：
+  - **必选实证核查**：逐项核查源码、数学公式、既有协议/UI 与就地 `"Why Not"` 注释；遇到模糊许愿或维护者评审意见时，先客观讲清现状、约束、代价与未确认盲区（严格区分事实与猜测、实测复现与推测），辅助操作者本人拍板，不包办、不做传声筒。
+  - **Issue 与收敛纪律**：在 `wislap` 于 Issue 拍板前只起草简短平实的讨论 Issue（保留原始痛点，不写定案规格/自封版本/审批勾选单）；评审迭代在原 Issue 跟进（不关旧重开），审计基于最新 `main` 与实机运行收敛于单帖（禁纯静态盲扫与批量拆单刷屏）。
+  - **边界禁区**：除纯确定性小缺陷修复外，禁提前提纯提案文档 PR（含 `docs/adr/`、`docs/design/`）、跨文件顺手重构或换皮堆砌；禁未明因果 `--update` 刷绿哈希/基线；禁对外用内部祈使口吻；获准编写的 ADR 署名只填操作者本人 GitHub ID（禁代填 `wislap`）。
 - 只做任务要求的改动，顺手发现的问题列出来汇报，不顺手改。新增模块、改模块边界或公共接口前，先简述方案。
 - 每个里程碑做完停下评审，通过后再开始下一个。下一步候选见 [architecture.md §1.4](docs/design/architecture.md#14-下一步候选)，开工前确认优先级。
 - 发起或处理代码评审与优化清单：须基于最新 `main` 与运行验证，禁止纯静态盲扫或脱离功能 `README.md` 与就地 `"Why Not"` 注释拿通用八股报错，也禁止未经源码或运行实证直接采信外部诊断；逐条核实并分成"已修 / 属实 / 不实 / 需负责人定"；"问题属实"不等于"值得改"，须评估复杂度与实质收益，统一原语与架构整洁优先于局部修补；属实修复配回归测试，黄金哈希变化说明原因，主线拍板结论沉淀为 ADR（如 0043、0045、0065）。
@@ -51,6 +54,7 @@
 - 每个组件只有所属模块能写：模块安装时用 `claimWriter` 认领，写入时出示认领凭证。其他模块要改，就提交意图，由所属模块在结算阶段统一处理（ADR 0026）。组件随实体 spawn 挂上去但本模块不写字段时，用 `ownComponent` 声明归属（ADR 0047）。
 - 跨功能的组件组合（如工地加战斗血量）经注入的部件工厂（`*Parts`）装配：工厂在 `app/` 接线，功能模块不直接生成对方的组件。
 - 运行中的系统查询一律排除建造中的实体（`OPERATIONAL_EXCLUDE`）：工地、道路段不参与正常运作，需要工地的模块显式单独查询。
+- 灰雾下的建造/路径校验（[ADR 0069](docs/adr/0069-construction-lifecycle-pause-plan-rebuild-and-capture.md)）：启用视野层时禁读未过滤全局 `TERRAIN_BLOCKED`，占位与排斥须经 `vision.memory` / 可见实体的观察者安全检查。
 - 系统声明读取（`reads`）和发出（`emits`）的事件与意图；调度效果和命令处理函数声明 `emits`（`builder.effect`/`builder.command` 不接受 `reads`）。
 - 命令处理函数先完成全部校验，再修改状态；被拒绝的命令不能只执行了一半（ADR 0027）。
 - 事件只用来通知"已经发生"。需要拿到结果时，调用对方的公开查询函数。
@@ -69,7 +73,7 @@
 - 输入的流程是"按键或鼠标 → 意图 → 命令"，不要在组件里直接监听某个具体按键。
 - 事件用各自的游标从 `sim-client` 的事件日志读取（`eventsSince`）；一份快照可能带多个 tick 的事件（ADR 0045）。
 - 跨帧保存对模拟数据的引用时用稳定键（句柄、句柄对），不存会重排的下标（ADR 0045）。
-- Active Pause 与 WebGL 上下文恢复（[ADR 0065](docs/adr/0065-third-review-remediation-and-agent-guardrails.md)）：模拟暂停时 `frameloop` 保持 `"always"` 以维持镜头阻尼、Dolly-Zoom 与放置幽灵实时响应（禁止在暂停时切为 `"demand"`）；仅在 `document.hidden` 或 WebGL 上下文丢失时切为 `"never"`，并在上下文恢复后从 live worker 快照重挂 `<Canvas>`。
+- Active Pause 与 WebGL 上下文恢复（[ADR 0065](docs/adr/0065-third-review-remediation-and-agent-guardrails.md)、[ADR 0069](docs/adr/0069-construction-lifecycle-pause-plan-rebuild-and-capture.md)）：模拟暂停时 `frameloop` 保持 `"always"` 以维持镜头阻尼、Dolly-Zoom 与放置幽灵实时响应（禁止在暂停时切为 `"demand"`）；暂停期建造/撤销/激活草案留在 `usePausePlanStore`，恢复运行前按 `Cancel -> Place -> Activate -> Deactivate` 确定性冲刷；仅在 `document.hidden` 或 WebGL 上下文丢失时切为 `"never"`，并在上下文恢复后从 live worker 快照重挂 `<Canvas>`。
 - 纯 Node UI 测试纪律（[ADR 0065](docs/adr/0065-third-review-remediation-and-agent-guardrails.md)）：单元与场景测试运行于纯 Node（不引入 `jsdom`/`happy-dom`）；状态订阅/控制器抽离为纯 `.ts` 辅助直接单测，静态渲染用 `renderToStaticMarkup`，真实 DOM/WebGL 交由 `e2e/`，严禁 `vi.mock('react')` 手写 Hook 替身（`ratchet` `viMockReact: 0` 守门）。
 
 ## 加东西之前

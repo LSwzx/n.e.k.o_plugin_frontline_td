@@ -76,7 +76,7 @@
       "place": "Placing {{name}} · Click to build / Shift+Click blueprint / Right-click or Esc to exit",
       "demolish": "Demolish tool · Click own structure or road segment / Right-click or Esc to exit",
       "road": "Road tool · Click link to extend / Shift+Click toggle / Enter confirm / Right-click or Esc to exit",
-      "exit": "Exit (Esc)"
+      "exit": "Exit"
     },
     "demolish_confirm_prompt": "Demolish {{count}} operational building(s)? Press C/Del again or click to confirm",
     "demolish_confirm_btn": "Confirm Demolish",
@@ -142,6 +142,103 @@
       "road_toggle_link": "Toggle single link",
       "road_confirm": "Submit road upgrade order"
     }
+  },
+  "menu": {
+    "open": "System Menu",
+    "open_hint": "System Menu (Esc)",
+    "paused_title": "PAUSED",
+    "resume": "Resume Game",
+    "return_tactical_pause": "Return to Tactical Pause",
+    "settings": "Settings",
+    "restart": "Restart Match",
+    "restart_confirm_hint": "Abandon the current match and restart?",
+    "restart_confirm_btn": "Restart",
+    "cancel": "Cancel",
+    "pending_drafts": "{{count}} queued draft(s)",
+    "status_tactical_pause": "TACTICAL PAUSE"
+  },
+  "settings": {
+    "title": "Settings",
+    "close": "Close",
+    "back_to_pause": "Pause",
+    "reset_section": "Reset",
+    "tab": {
+      "general": "General & Display",
+      "graphics": "Graphics & Performance",
+      "controls": "Controls & Keys"
+    },
+    "general": {
+      "title": "General & Display",
+      "language": "Interface Language",
+      "lang_zh": "简体中文",
+      "lang_en": "English",
+      "display_mode": "Panel Display Mode",
+      "display_normal": "Normal",
+      "display_focus": "Focus"
+    },
+    "graphics": {
+      "title": "Graphics & Performance",
+      "group_lighting": "Effects",
+      "group_terrain": "Terrain & Render",
+      "preset": "Quality Preset",
+      "preset_low": "Low",
+      "preset_medium": "Medium",
+      "preset_high": "High",
+      "preset_custom": "Custom",
+      "n8ao_label": "Ambient Occlusion · N8AO",
+      "bloom_label": "Bloom",
+      "smaa_label": "Anti-Aliasing · SMAA",
+      "shadows_label": "Real-time Shadows",
+      "dpr_label": "Resolution Cap"
+    },
+    "controls": {
+      "title": "Controls & Keybindings"
+    }
+  },
+  "keybindings": {
+    "filter": {
+      "global": "Global",
+      "camera": "Camera"
+    },
+    "action": {
+      "speed_down": "Decrease speed",
+      "speed_up": "Increase speed",
+      "mode_command": "Switch to Command mode",
+      "mode_build": "Switch to Build mode",
+      "mode_logistics": "Switch to Logistics mode",
+      "pan_up": "Pan camera up",
+      "pan_down": "Pan camera down",
+      "pan_left": "Pan camera left",
+      "pan_right": "Pan camera right",
+      "rotate_ccw": "Rotate camera CCW",
+      "rotate_cw": "Rotate camera CW"
+    },
+    "search_placeholder": "Search action or key…",
+    "search_clear": "Clear search",
+    "col_action": "Action",
+    "col_slots": "Bindings (Primary + 2 Alt)",
+    "col_ops": "Reset",
+    "squad_group_title": "Squad Control Groups (1–9)",
+    "squad_group_count": "{{count}} bindings",
+    "expand": "Expand",
+    "collapse": "Collapse",
+    "no_matches": "No matching bindings",
+    "press": "Press key…",
+    "conflict": "{{key}} is already bound to \"{{action}}\"",
+    "reserved": "{{key}} is reserved by the browser and cannot be bound",
+    "held_single_key": "Held camera keys only accept a bare single key (no Ctrl/Alt/Shift); got {{key}}",
+    "reset_conflict": "Default key is currently used by \"{{action}}\"",
+    "swap_btn": "Swap",
+    "force_reset_btn": "Force Reset",
+    "locked_hint": "System escape key is locked to Esc",
+    "reset": "Reset",
+    "reset_all": "Reset All",
+    "reset_all_confirm": "Confirm Reset All",
+    "change_aria": "Change key for {{action}}",
+    "add_slot_aria": "Add alternate key for {{action}}",
+    "clear_slot_aria": "Remove binding for {{action}}",
+    "reset_action_aria": "Reset {{action}} to default",
+    "mouse_gestures": "Mouse & Fixed Gestures"
   },
   "build": {
     "category": {

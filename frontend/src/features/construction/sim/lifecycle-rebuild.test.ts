@@ -29,11 +29,18 @@ import {
   type ConstructionInspection,
 } from '../protocol';
 import { createConstructionModule } from './module';
-import { structureParts as logisticsStructureParts } from '../../logistics/sim/index';
+import {
+  createLogisticsModule,
+  structureParts as logisticsStructureParts,
+} from '../../logistics/sim/index';
+import {
+  LOGISTICS_INSPECTOR_ID,
+  SupplyUpkeep,
+  type LogisticsInspection,
+} from '../../logistics/protocol';
 import { createTerrainModule } from '../../terrain/sim/index';
 import { createPathingModule } from '../../pathing/sim/index';
 import { createMovementModule } from '../../movement/sim/index';
-import { createLogisticsModule } from '../../logistics/sim/index';
 import { makeGrid, must } from '../../../testing/index';
 import { loadContent } from '../../../content/index';
 import { buildWorld, CYCLE, F1, MATERIAL, moverInit, run, STATION } from './test-world';
@@ -600,5 +607,255 @@ describe('3-tier vision placement validation & fog-sanitized waitingReason (ADR 
     sim.step();
     sim.step();
     expect(rejections()).toEqual([]);
+
+    // Same-tick Cancel(site) + Place(blueprint) under gray fog (site provides no vision):
+    // cancelSite records pendingDespawn so ownStructureAt does not see the dying site.
+    const siteRows = sim.snapshot(F1).channels[StructuresChannel.id] as {
+      handles: Float64Array;
+      x: Uint16Array;
+      y: Uint16Array;
+      state: Uint8Array;
+    };
+    const siteIdx = [...siteRows.handles].findIndex(
+      (_, i) => siteRows.x[i] === 8 && siteRows.y[i] === 4 && siteRows.state[i] === STATE_SITE,
+    );
+    expect(siteIdx).toBeGreaterThanOrEqual(0);
+    const siteHandle = siteRows.handles[siteIdx] as EntityHandle;
+    const replaceTick = toTick(sim.tick + 1);
+    sim.submit({
+      tick: replaceTick,
+      issuer: F1,
+      type: CancelCommand.type,
+      payload: { targets: [siteHandle] },
+    });
+    sim.submit({
+      tick: replaceTick,
+      issuer: F1,
+      type: PlaceCommand.type,
+      payload: { kind: TURRET.id, x: 8, y: 4, blueprint: true },
+    });
+    sim.step();
+    sim.step();
+    expect(rejections()).toEqual([]);
+  });
+
+  it('prevents gray-fog demolition leaks on direct PlaceCommand over remembered enemy structures', () => {
+    const PLANT = must(DB.structures.byId('frontline_td:power_plant'), 'power_plant');
+    function runGrayFogDirectCheck(demolishSecretly: boolean): string[] {
+      const W = 40;
+      const grid = makeGrid(Array.from({ length: W }, () => '.'.repeat(W)));
+      const groundId = DB.surfaces.byId('frontline_td:ground')?.index ?? 0;
+      grid.surfaces.fill(groundId);
+      const terrain = createTerrainModule(grid, DB.surfaces.list);
+      const pathing = createPathingModule(terrain.api, DB.movementClasses.list.length);
+      terrain.api.onBlockedChange((c) => {
+        pathing.api.invalidateCells(c);
+      });
+      const movement = createMovementModule(terrain.api, pathing.api);
+      const F2 = 2 as typeof F1;
+      const starts = [
+        {
+          faction: F1,
+          units: [],
+          structures: [{ kind: BASE.index, x: 2, y: 2 }],
+          stock: new Map<number, number>(),
+        },
+        {
+          faction: F2,
+          units: [],
+          structures: [{ kind: PLANT.index, x: 22, y: 4 }],
+          stock: new Map<number, number>(),
+        },
+      ];
+      const logistics = createLogisticsModule(DB, terrain.api, { starts });
+      terrain.api.onBlockedChange((c, b) => {
+        logistics.blockersChanged(c, b);
+      });
+      const vision = createVisionModule(DB, grid);
+      const construction = createConstructionModule(DB, terrain.api, logistics, {
+        structureParts: [logisticsStructureParts, structureVisionParts],
+        starts,
+        visible: vision.api.visible,
+        explored: vision.api.explored,
+        rememberedOccupied: vision.api.rememberedOccupied,
+      });
+      let scoutHandle: EntityHandle | null = null;
+      const testScoutMod: SimModule = {
+        id: 'frontline_td:test.fog_scout',
+        install(builder) {
+          builder.onStart((ctx) => {
+            scoutHandle = ctx.spawn([
+              [Faction, { id: F1 }],
+              [InWorld],
+              [Position, { x: 22, y: 4 }],
+              ...unitVisionParts({ vision: 2 } as never),
+            ]);
+          });
+          builder.system({
+            id: 'frontline_td:test.fog_scout.despawn',
+            phase: 'command',
+            run(ctx) {
+              if (ctx.tick === 4 && scoutHandle !== null) {
+                ctx.despawn(scoutHandle);
+                scoutHandle = null;
+              }
+            },
+          });
+        },
+      };
+      const sim = createSimulation(
+        {
+          seed: 1,
+          factions: [
+            { id: F1, vision: 'fog', unlocks: [] },
+            { id: F2, vision: 'fog', unlocks: [] },
+          ],
+          relations: [{ a: F1, b: F2, relation: 'hostile' }],
+          grid: { width: W, height: W },
+          rngStreams: [],
+          controllers: [],
+        },
+        [
+          terrain.module,
+          pathing.module,
+          movement,
+          logistics,
+          construction,
+          testScoutMod,
+          vision.module,
+        ],
+      );
+      for (let t = 0; t < 8; t++) {
+        sim.step();
+      }
+      if (demolishSecretly) {
+        const enemyRows = sim.snapshot(F2).channels[StructuresChannel.id] as {
+          handles: Float64Array;
+          faction: Uint8Array;
+        };
+        const enemyIdx = [...enemyRows.faction].findIndex((f) => f === 2);
+        const enemyH = enemyRows.handles[enemyIdx] as EntityHandle;
+        sim.submit({
+          tick: toTick(sim.tick + 1),
+          issuer: F2,
+          type: CancelCommand.type,
+          payload: { targets: [enemyH] },
+        });
+        for (let t = 0; t < 40; t++) {
+          sim.step();
+        }
+      }
+      sim.submit({
+        tick: toTick(sim.tick + 1),
+        issuer: F1,
+        type: PlaceCommand.type,
+        payload: { kind: TURRET.id, x: 22, y: 4, blueprint: false },
+      });
+      sim.step();
+      sim.step();
+      return sim
+        .snapshot(F1)
+        .events.filter((e) => e.type === COMMAND_REJECTED.type)
+        .map((e) => (e.payload as { reason: string }).reason);
+    }
+
+    // Both cases must reject identically without leaking whether the remembered enemy building was demolished.
+    expect(runGrayFogDirectCheck(false)).toEqual(['occupied']);
+    expect(runGrayFogDirectCheck(true)).toEqual(['occupied']);
+  });
+
+  it('stops slot rates, exports, and SupplyUpkeep attribution while a structure is demolishing, while salvage piles still export', () => {
+    const PLANT = must(DB.structures.byId('frontline_td:power_plant'), 'power_plant');
+    const rows = Array.from({ length: 18 }, () => '.'.repeat(18));
+    const upkeepBuff: SimModule = {
+      id: 'frontline_td:test.upkeep_mod',
+      install(builder) {
+        const dom = builder.claimModifierDomain('frontline_td:test.upkeep_dom');
+        builder.onStart((ctx) => {
+          ctx.setModifierDomain(dom, F1, [
+            {
+              stat: SupplyUpkeep.id,
+              op: 'rate_bp',
+              value: 2000,
+              source: 'frontline_td:test.upkeep',
+            },
+          ]);
+        });
+      },
+    };
+    const w = buildWorld({
+      rows,
+      factions: [1],
+      starts: [
+        {
+          faction: F1,
+          units: [],
+          structures: [
+            { kind: BASE.index, x: 2, y: 2 },
+            { kind: PLANT.index, x: 7, y: 2 },
+            { kind: TURRET.index, x: 10, y: 2 },
+          ],
+          stock: new Map([[MATERIAL, 200]]),
+        },
+      ],
+      structureParts: [productionStructureParts, combatStructureParts],
+      extraModules: [upkeepBuff],
+    });
+    const sim = w.open();
+    const findStructure = (kindIdx: number, stateFilter?: number) => {
+      const st = w.structures(F1);
+      for (let i = 0; i < st.handles.length; i++) {
+        if (st.kind[i] === kindIdx && (stateFilter === undefined || st.state[i] === stateFilter)) {
+          return st.handles[i] as EntityHandle;
+        }
+      }
+      return undefined;
+    };
+    const baseHandle = findStructure(BASE.index);
+    const plantHandle = findStructure(PLANT.index);
+    const turretHandle = findStructure(TURRET.index);
+    expect(baseHandle).toBeDefined();
+    expect(plantHandle).toBeDefined();
+    expect(turretHandle).toBeDefined();
+    if (baseHandle === undefined || plantHandle === undefined || turretHandle === undefined) {
+      return;
+    }
+
+    const slotAmount = (h: EntityHandle) => {
+      const logi = sim.inspect(F1, h)?.sections[LOGISTICS_INSPECTOR_ID] as
+        LogisticsInspection | undefined;
+      return logi?.slots[0]?.amount ?? 0;
+    };
+
+    // Verify operational turret carries SupplyUpkeep before demolition.
+    const inspBefore = sim.inspect(F1, turretHandle);
+    expect(inspBefore?.modifiers.some((m) => m.stat === SupplyUpkeep.id)).toBe(true);
+
+    // Cancel (demolish) both the operational power plant and turret.
+    w.issue(CancelCommand.type, { targets: [plantHandle, turretHandle] });
+    run(w, 2);
+
+    // SupplyUpkeep attribution drops immediately once UnderConstruction is attached.
+    const inspDemolishing = sim.inspect(F1, turretHandle);
+    expect(inspDemolishing?.modifiers.some((m) => m.stat === SupplyUpkeep.id)).toBe(false);
+
+    // Record plant export slot amt and turret energy amt on entering demolition, then run a cycle.
+    const plantAmtBefore = slotAmount(plantHandle);
+    const turretAmtBefore = slotAmount(turretHandle);
+    run(w, CYCLE);
+    expect(slotAmount(plantHandle)).toBe(plantAmtBefore);
+    expect(slotAmount(turretHandle)).toBe(turretAmtBefore);
+
+    // Also place and cancel a site to verify Salvage piles (no UnderConstruction) still export to base.
+    w.issue(PlaceCommand.type, { kind: TURRET.id, x: 7, y: 7, blueprint: false });
+    run(w, CYCLE + 2);
+    const siteHandle = findStructure(TURRET.index, STATE_SITE);
+    expect(siteHandle).toBeDefined();
+    if (siteHandle !== undefined) {
+      const baseStockBefore = slotAmount(baseHandle);
+      w.issue(CancelCommand.type, { targets: [siteHandle] });
+      run(w, CYCLE * 3);
+      expect(slotAmount(baseHandle)).toBeGreaterThanOrEqual(baseStockBefore);
+    }
   });
 });

@@ -391,14 +391,20 @@ export function createScatterTransitionUniforms(): ScatterTransitionUniforms {
   };
 }
 
+export interface GrassMaterialResult {
+  material: THREE.MeshStandardMaterial;
+  uTime: { value: number };
+}
+
 // Meadow grass material: vertex-colored tapered blades with a wind-sway
-// vertex displacement keyed on the instance's world offset; the uTime
-// uniform is fed per frame via material.userData.
+// vertex displacement keyed on the instance's world offset; returns the
+// shared `uTime` uniform directly so per-frame updates never race lazy compile.
 export function createGrassMaterial(
   tint: string,
   fog: FogUniforms,
   transition: ScatterTransitionUniforms = createScatterTransitionUniforms(),
-): THREE.MeshStandardMaterial {
+): GrassMaterialResult {
+  const uTime = { value: renderNowMs() / 1000 };
   const mat = new THREE.MeshStandardMaterial({
     // White base: the per-instance color carries the terrain-matched
     // tint and the vertex color carries the root→tip gradient.
@@ -412,14 +418,9 @@ export function createGrassMaterial(
     emissiveIntensity: GRASS_EMISSIVE_INTENSITY,
   });
   mat.onBeforeCompile = (shader) => {
-    // Seed with the render clock (not 0): recompiles create a fresh
-    // uniform object, and the per-frame ref may still point at the old
-    // one — starting at the live time keeps every compile on the same
-    // phase instead of jumping to a zeroed wind.
-    shader.uniforms['uTime'] = { value: renderNowMs() / 1000 };
+    shader.uniforms['uTime'] = uTime;
     shader.uniforms['uScatterPresence'] = transition.presence;
     shader.uniforms['uInfo2D'] = transition.info2d;
-    mat.userData['uTime'] = shader.uniforms['uTime'];
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
@@ -458,7 +459,7 @@ export function createGrassMaterial(
   };
   injectFog(mat, fog);
   mat.customProgramCacheKey = () => 'meadow-grass-fog-v4';
-  return mat;
+  return { material: mat, uTime };
 }
 
 interface PropMatSpec {

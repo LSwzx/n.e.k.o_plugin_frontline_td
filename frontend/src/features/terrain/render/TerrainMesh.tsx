@@ -9,7 +9,6 @@ import { visibleGroundHeight } from '../../../client/camera-math';
 import { renderNowMs } from '../../../client/capture-mode';
 import { useCameraStore } from '../../../client/camera-store';
 import { useInteractionStore } from '../../../client/interaction-store';
-import { useUiStore } from '../../../client/ui-store';
 import { HEIGHT_STEP } from '../../../client/world';
 import type { ContentDb } from '../../../content/index';
 import { cameraTransitionState } from '../../../render/camera-transition';
@@ -45,27 +44,12 @@ function updateGridOverlayUniform(uniforms: ThemedTerrainUniforms | null): void 
   uniforms.gridOverlayOpacity.value = specOpacity + (tacOpacity - specOpacity) * gridBlend;
 }
 
-// Tactical info view (弱化显示): lock terrain uInfo2D in phase with the
-// camera transition, or lerp toward the stationary debug-panel toggle.
-function updateInfoUniform(
-  uniforms: ThemedTerrainUniforms | null,
-  themeInfo: boolean,
-  delta: number,
-): void {
+// Tactical info view (弱化显示): reads shared cameraTransitionState.info2d.
+function updateInfoUniform(uniforms: ThemedTerrainUniforms | null, themeInfo: boolean): void {
   if (uniforms === null) {
     return;
   }
-  const blend = cameraTransitionState.blend;
-  const desired = themeInfo && useUiStore.getState().info2d ? blend : 0;
-  const u = uniforms.info2d;
-  if (blend > 0 && blend < 1) {
-    u.value = desired;
-    return;
-  }
-  u.value += (desired - u.value) * Math.min(1, delta * 8);
-  if (Math.abs(u.value - desired) < 0.01) {
-    u.value = desired;
-  }
+  uniforms.info2d.value = themeInfo ? cameraTransitionState.info2d : 0;
 }
 
 function updateDepositHighlightUniform(
@@ -191,10 +175,10 @@ export function TerrainMesh({ ctx }: SceneLayerProps) {
 
   useGpuResource(themed?.material);
 
-  useFrame((_state, delta) => {
+  useFrame(() => {
     const uniforms = themed?.uniforms ?? null;
     updateGridOverlayUniform(uniforms);
-    updateInfoUniform(uniforms, theme.info2d, delta);
+    updateInfoUniform(uniforms, theme.info2d);
     updateDepositHighlightUniform(
       uniforms,
       depositTex,

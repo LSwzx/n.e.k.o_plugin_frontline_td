@@ -5,7 +5,9 @@ import { useCameraStore } from '../../client/camera-store';
 import { useInteractionStore } from '../../client/interaction-store';
 import { useIntentRouter } from '../../client/intent';
 import { canvasToMap } from '../../client/minimap-model';
+import { useOverlayStore } from '../../client/overlay-store';
 import { useSelectionStore } from '../../client/selection-store';
+import { useRuntimeStore } from '../../client/runtime-store';
 import type { SimClient } from '../../client/sim-client';
 import { useUiStore } from '../../client/ui-store';
 import type { ContentDb, ResolvedMap } from '../../content/index';
@@ -75,12 +77,28 @@ export function Minimap({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const cacheRef = useRef<MinimapRenderCache | null>(null);
   const draggingRef = useRef(false);
+  const activePointerIdRef = useRef<number | null>(null);
+
+  const abortDrag = (canvas: HTMLCanvasElement | null = canvasRef.current): void => {
+    draggingRef.current = false;
+    const pointerId = activePointerIdRef.current;
+    activePointerIdRef.current = null;
+    if (canvas !== null && pointerId !== null) {
+      try {
+        if (canvas.hasPointerCapture(pointerId)) {
+          canvas.releasePointerCapture(pointerId);
+        }
+      } catch {
+        // Ignore synthetic events without an active pointer.
+      }
+    }
+  };
 
   const backing = computeBackingSize(map.width, map.height);
 
   useEffect(() => {
     if (!open) {
-      draggingRef.current = false;
+      abortDrag();
       return;
     }
 
@@ -145,6 +163,7 @@ export function Minimap({
           snapshot,
           isHostile,
           marks,
+          paused: useRuntimeStore.getState().stats?.paused === true,
           captureMode: isCaptureMode(),
         })
       ) {
@@ -159,11 +178,31 @@ export function Minimap({
       rafId = requestAnimationFrame(draw);
     };
 
+    let prevPaused = useRuntimeStore.getState().stats?.paused === true;
+    const unsubRuntime = useRuntimeStore.subscribe((state) => {
+      const nextPaused = state.stats?.paused === true;
+      if (nextPaused !== prevPaused) {
+        prevPaused = nextPaused;
+        if (!nextPaused) {
+          scheduleDraw();
+        }
+      }
+    });
+
     scheduleDraw();
     const unsubClient = client.subscribe(scheduleDraw);
     const unsubCamera = useCameraStore.subscribe(scheduleDraw);
     const unsubSelection = useSelectionStore.subscribe(scheduleDraw);
+    const unsubOverlay = useOverlayStore.subscribe(() => {
+      if (useOverlayStore.getState().hasInputBlocker()) {
+        abortDrag();
+      }
+    });
+    const onWindowBlur = (): void => {
+      abortDrag();
+    };
     window.addEventListener('resize', scheduleDraw);
+    window.addEventListener('blur', onWindowBlur);
     const resizeObserver =
       typeof ResizeObserver !== 'undefined' ? new ResizeObserver(scheduleDraw) : null;
     if (resizeObserver !== null && canvasRef.current !== null) {
@@ -172,13 +211,17 @@ export function Minimap({
 
     return () => {
       disposed = true;
+      abortDrag();
       if (rafId !== 0) {
         cancelAnimationFrame(rafId);
       }
+      unsubRuntime();
       unsubClient();
       unsubCamera();
       unsubSelection();
+      unsubOverlay();
       window.removeEventListener('resize', scheduleDraw);
+      window.removeEventListener('blur', onWindowBlur);
       resizeObserver?.disconnect();
     };
   }, [open, client, db, map, isHostile, rasters, marks, backing.width, backing.height]);
@@ -190,10 +233,15 @@ export function Minimap({
 
   const handlePointerDown = (e: PointerEvent<HTMLCanvasElement>): void => {
     e.stopPropagation();
+    if (useOverlayStore.getState().hasInputBlocker()) {
+      abortDrag(e.currentTarget);
+      return;
+    }
     if (e.button !== 0) {
       return;
     }
     draggingRef.current = true;
+    activePointerIdRef.current = e.pointerId;
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
     } catch {
@@ -207,6 +255,10 @@ export function Minimap({
 
   const handlePointerMove = (e: PointerEvent<HTMLCanvasElement>): void => {
     e.stopPropagation();
+    if (useOverlayStore.getState().hasInputBlocker()) {
+      abortDrag(e.currentTarget);
+      return;
+    }
     if (!draggingRef.current) {
       return;
     }
@@ -218,15 +270,12 @@ export function Minimap({
 
   const handlePointerUp = (e: PointerEvent<HTMLCanvasElement>): void => {
     e.stopPropagation();
+    if (useOverlayStore.getState().hasInputBlocker()) {
+      abortDrag(e.currentTarget);
+      return;
+    }
     if (e.button === 0) {
-      draggingRef.current = false;
-      try {
-        if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-          e.currentTarget.releasePointerCapture(e.pointerId);
-        }
-      } catch {
-        // Ignore synthetic events without an active pointer.
-      }
+      abortDrag(e.currentTarget);
       return;
     }
     if (e.button === 2) {
@@ -253,12 +302,12 @@ export function Minimap({
 
   const handlePointerCancel = (e: PointerEvent<HTMLCanvasElement>): void => {
     e.stopPropagation();
-    draggingRef.current = false;
+    abortDrag(e.currentTarget);
   };
 
   const handleWheel = (e: WheelEvent<HTMLCanvasElement>): void => {
     e.stopPropagation();
-    if (e.deltaY === 0) {
+    if (useOverlayStore.getState().hasInputBlocker() || e.deltaY === 0) {
       return;
     }
     const pt = canvasPointFromEvent(e.currentTarget, e.clientX, e.clientY, map.width, map.height);
@@ -297,6 +346,7 @@ export function Minimap({
             onPointerMove={handlePointerMove}
             onPointerUp={handlePointerUp}
             onPointerCancel={handlePointerCancel}
+            onLostPointerCapture={handlePointerCancel}
             onWheel={handleWheel}
             onContextMenu={handleContextMenu}
           />

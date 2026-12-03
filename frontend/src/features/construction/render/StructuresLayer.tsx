@@ -8,7 +8,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
-import { useUiStore } from '../../../client/ui-store';
 import { cameraTransitionState } from '../../../render/camera-transition';
 import type { SceneLayerProps } from '../../../render/scene';
 import { VISUAL } from '../../../render/theme/index';
@@ -34,7 +33,6 @@ import {
   SALVAGE_COLOR,
   setWaitingOpacity,
   STATUS_COLOR,
-  stepInfo2dUniforms,
   updateCrates,
   updateGlyphOpacity,
   updateStructureYawOnly,
@@ -149,15 +147,10 @@ export function StructuresLayer({ ctx }: SceneLayerProps) {
     }
 
     const blend = cameraTransitionState.blend;
-    const info2dActive = theme.info2d && useUiStore.getState().info2d;
-    if (blend > 0 && blend < 1) {
-      setInfo2dUniforms([themed.uniforms.info2d, pad.uniforms.info2d], info2dActive ? blend : 0);
-    } else {
-      stepInfo2dUniforms(
-        [themed.uniforms.info2d, pad.uniforms.info2d],
-        info2dActive && blend >= 1 ? 1 : 0,
-      );
-    }
+    setInfo2dUniforms(
+      [themed.uniforms.info2d, pad.uniforms.info2d],
+      theme.info2d ? cameraTransitionState.info2d : 0,
+    );
 
     const structCache = structCacheRef.current;
     if (gpu.bevel !== structCache.bevel) {
