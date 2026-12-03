@@ -1,4 +1,4 @@
-// Traits content schema (ADR 0070): a trait is one deal — what the faction
+// Traits content schema (ADR 0071): a trait is one deal — what the faction
 // gains right now, and how much harder the coming waves get. `grant` is
 // written in content units and converted to milli by the loader (ADR 0020);
 // `difficulty` is the only quantity the reward formula reads.
