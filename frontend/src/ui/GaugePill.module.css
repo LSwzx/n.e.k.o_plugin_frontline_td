@@ -14,6 +14,33 @@
   gap: var(--space-2);
 }
 
+.menuBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-ghost);
+  color: var(--text-secondary);
+  cursor: pointer;
+  flex: 0 0 auto;
+}
+
+.menuBtn:hover {
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+  background: var(--surface-hover);
+}
+
+.menuBtnActive {
+  border-color: var(--mode-accent);
+  background: var(--mode-accent-dim);
+  color: var(--mode-accent);
+}
+
 .clockPill {
   display: flex;
   align-items: center;

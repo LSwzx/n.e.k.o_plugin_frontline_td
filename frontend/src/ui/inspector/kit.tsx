@@ -2,6 +2,7 @@
 // tag section and small helpers every subject view reuses, plus the
 // panel's CSS module so moved views keep identical class names.
 import { useTranslation } from 'react-i18next';
+import { useActionPrimaryKey } from '../../client/keybinding-store';
 import {
   formatModifierValue,
   getStatDef,
@@ -41,6 +42,8 @@ export function InspectorActions({
   showDemolish: boolean;
 }) {
   const { t } = useTranslation();
+  const activateKey = useActionPrimaryKey('build.activate');
+  const demolishKey = useActionPrimaryKey('build.demolish');
   const canDeactivateBtn = showDeactivate && actions.onDeactivate !== undefined;
   if (
     !actions.isPinned ||
@@ -51,7 +54,7 @@ export function InspectorActions({
   return (
     <div className={styles['actionsRow']}>
       {showActivate && (
-        <ActionButton size="sm" variant="primary" kbd="G" onClick={actions.onActivate}>
+        <ActionButton size="sm" variant="primary" kbd={activateKey} onClick={actions.onActivate}>
           {t('inspector.activate_action')}
         </ActionButton>
       )}
@@ -61,12 +64,17 @@ export function InspectorActions({
         </ActionButton>
       )}
       {actions.hasConfirm ? (
-        <ActionButton size="sm" variant="danger" kbd="C" onClick={actions.onConfirmDemolish}>
+        <ActionButton
+          size="sm"
+          variant="danger"
+          kbd={demolishKey}
+          onClick={actions.onConfirmDemolish}
+        >
           {t('inspector.confirm_demolish_btn')}
         </ActionButton>
       ) : (
         showDemolish && (
-          <ActionButton size="sm" variant="default" kbd="C" onClick={actions.onDemolish}>
+          <ActionButton size="sm" variant="default" kbd={demolishKey} onClick={actions.onDemolish}>
             {t('inspector.demolish_action')}
           </ActionButton>
         )

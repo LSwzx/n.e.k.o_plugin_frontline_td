@@ -5,6 +5,7 @@ import styles from './HudShell.module.css';
 
 export function HudShell({
   primaryMode,
+  receded = false,
   topLeft,
   topCenter,
   topRight,
@@ -15,6 +16,7 @@ export function HudShell({
   bottomRight,
 }: {
   primaryMode: PrimaryMode;
+  receded?: boolean | undefined;
   topLeft?: ReactNode | undefined;
   topCenter?: ReactNode | undefined;
   topRight?: ReactNode | undefined;
@@ -25,7 +27,12 @@ export function HudShell({
   bottomRight?: ReactNode | undefined;
 }) {
   return (
-    <div className={styles['shell']} data-mode={primaryMode}>
+    <div
+      className={cx(styles['shell'], receded && styles['receded'])}
+      data-mode={primaryMode}
+      inert={receded || undefined}
+      aria-hidden={receded || undefined}
+    >
       <div className={styles['colLeft']}>
         <div className={cx(styles['slot'], styles['topLeft'])} data-hud-slot="topLeft">
           {topLeft}

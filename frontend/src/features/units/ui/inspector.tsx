@@ -10,7 +10,9 @@ import {
   snapshotFactionStat,
   type Inspection,
 } from '../../../core/index';
+import { useKeybindingStore } from '../../../client/keybinding-store';
 import { useRuntimeStore } from '../../../client/runtime-store';
+import { formatActionKeys } from '../../../input/keymap';
 import type { CombatInspection } from '../../combat/protocol';
 import { COMBAT_INSPECTOR_ID, MaxHealth } from '../../combat/protocol';
 import { CombatSection } from '../../combat/ui/index';
@@ -187,6 +189,12 @@ const multiOwn = defineInspectorSubject({
     const { t } = useTranslation();
     const actions = ctx.actions;
     const paused = useRuntimeStore((s) => s.stats?.paused === true);
+    const resolvedBindings = useKeybindingStore((s) => s.resolved);
+    const activateKeys = formatActionKeys(resolvedBindings, 'build.activate');
+    const demolishKeys = formatActionKeys(resolvedBindings, 'build.demolish');
+    const multiHint = t('panel.multi_hint').replace(/\bG\b|C\/Del/g, (token) =>
+      token === 'G' ? activateKeys : demolishKeys,
+    );
     const cancels = usePausePlanStore((s) => s.cancels);
     const activates = usePausePlanStore((s) => s.activates);
     const deactivates = usePausePlanStore((s) => s.deactivates);
@@ -215,7 +223,7 @@ const multiOwn = defineInspectorSubject({
           showDeactivate={actions.canActivate && showDeactivate}
           showDemolish={actions.canDemolish}
         />
-        <div className={styles['mutedText']}>{t('panel.multi_hint')}</div>
+        <div className={styles['mutedText']}>{multiHint}</div>
       </>
     );
   },

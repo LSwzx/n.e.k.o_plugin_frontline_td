@@ -6,12 +6,18 @@ import { useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useInteractionStore, type PrimaryMode } from '../client/interaction-store';
 import { useIntentRouter } from '../client/intent';
+import {
+  primaryKeyForAction,
+  useActionPrimaryKey,
+  useKeybindingStore,
+} from '../client/keybinding-store';
 import { useRuntimeStore } from '../client/runtime-store';
 import { useSelectionStore } from '../client/selection-store';
 import type { SimClient } from '../client/sim-client';
 import { subscribeSnapshotClock } from '../client/use-snapshot';
 import { localName } from '../content/index';
 import { COMMAND_REJECTED } from '../core/index';
+import { formatActionKeys } from '../input/keymap';
 import { GaugePill } from './GaugePill';
 import styles from './HudShell.module.css';
 import type { HudPanelDef, HudPanelProps } from './hud-panels';
@@ -20,28 +26,30 @@ import { RightRail } from './RightRail';
 import { ActionButton, SegmentedTabs, TacticalPanel, ToastStack } from './kit/index';
 import { useToastStore } from './toast-store';
 
-const PRIMARY_MODES: readonly { mode: PrimaryMode; keyLabel: string }[] = [
-  { mode: 'command', keyLabel: 'F1' },
-  { mode: 'build', keyLabel: 'F2' },
-  { mode: 'logistics', keyLabel: 'F3' },
+const PRIMARY_MODES: readonly { mode: PrimaryMode; actionId: string }[] = [
+  { mode: 'command', actionId: 'global.mode_command' },
+  { mode: 'build', actionId: 'global.mode_build' },
+  { mode: 'logistics', actionId: 'global.mode_logistics' },
 ];
-
-const KBD_ESC = 'Esc';
 
 function ModeTabs() {
   const { t } = useTranslation();
   const router = useIntentRouter();
   const primaryMode = useInteractionStore((s) => s.mode);
+  const kCmd = useActionPrimaryKey('global.mode_command');
+  const kBld = useActionPrimaryKey('global.mode_build');
+  const kLog = useActionPrimaryKey('global.mode_logistics');
+  const keyLabels = { command: kCmd, build: kBld, logistics: kLog } as const;
   return (
     <TacticalPanel tone="mode" variant="frameless" compact>
       <SegmentedTabs
         size="sm"
         ariaLabel={t('hud.mode_switcher')}
         value={primaryMode}
-        items={PRIMARY_MODES.map(({ mode, keyLabel }) => ({
+        items={PRIMARY_MODES.map(({ mode }) => ({
           value: mode,
           label: t(`hud.mode.${mode}`),
-          kbd: keyLabel,
+          kbd: keyLabels[mode],
         }))}
         onChange={(mode) => {
           router.dispatch({ kind: 'mode.select', mode });
@@ -126,6 +134,10 @@ function ToolBannerPanel() {
   const router = useIntentRouter();
   const tool = useInteractionStore((s) => s.tool);
   const demolishConfirm = useInteractionStore((s) => s.demolishConfirm);
+  const resolvedBindings = useKeybindingStore((s) => s.resolved);
+  const escKey = primaryKeyForAction(resolvedBindings, 'global.escape');
+  const roadConfirmKeys = formatActionKeys(resolvedBindings, 'logistics.road_confirm');
+  const demolishKeys = formatActionKeys(resolvedBindings, 'build.demolish');
 
   const toolBannerText = (() => {
     switch (tool.kind) {
@@ -138,19 +150,20 @@ function ToolBannerPanel() {
       case 'demolish':
         return t('hud.tool.demolish');
       case 'road':
-        return t('hud.tool.road');
+        return t('hud.tool.road').replace('Enter', roadConfirmKeys);
       case 'none':
         return null;
     }
   })();
 
   if (demolishConfirm !== null) {
+    const demolishConfirmPrompt = t('hud.demolish_confirm_prompt', {
+      count: demolishConfirm.targets.length,
+    }).replace('C/Del', demolishKeys);
     return (
       <TacticalPanel tone="danger" variant="capsule">
         <div className={styles['bannerRow']}>
-          <span className={styles['bannerTextDanger']}>
-            {t('hud.demolish_confirm_prompt', { count: demolishConfirm.targets.length })}
-          </span>
+          <span className={styles['bannerTextDanger']}>{demolishConfirmPrompt}</span>
           <ActionButton
             size="sm"
             variant="danger"
@@ -183,7 +196,7 @@ function ToolBannerPanel() {
         <ActionButton
           size="sm"
           variant="ghost"
-          kbd={KBD_ESC}
+          kbd={escKey}
           onClick={() => {
             router.dispatch({ kind: 'tool.exit' });
           }}

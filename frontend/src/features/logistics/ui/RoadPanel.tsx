@@ -7,6 +7,8 @@ import { useTranslation } from 'react-i18next';
 import { cursorState } from '../../../client/cursor';
 import { useIntentRouter } from '../../../client/intent';
 import { useInteractionStore } from '../../../client/interaction-store';
+import { primaryKeyForAction, useKeybindingStore } from '../../../client/keybinding-store';
+import { formatActionKeys } from '../../../input/keymap';
 import { useRoadToolStore } from './road-tool-store';
 import type { SnapshotPair } from '../../../client/sim-client';
 import type { HudPanelProps } from '../../../ui/hud-panels';
@@ -33,7 +35,6 @@ import styles from './RoadPanel.module.css';
 import { roadPreview, type RoadPreviewLink } from './road-preview';
 import { linkIndices } from './road-select';
 
-const ENTER_KBD = 'Enter';
 const BASIS_POINTS_ONE = 10000;
 const NOOP_SUBSCRIBE = () => () => undefined;
 const subscribeCursorScreen = (listener: () => void): (() => void) =>
@@ -70,6 +71,15 @@ function RoadPanelConnected({ ctx }: HudPanelProps) {
   const { client, db } = ctx;
   const { t } = useTranslation();
   const router = useIntentRouter();
+  const resolvedBindings = useKeybindingStore((s) => s.resolved);
+  const roadToggleKey = primaryKeyForAction(resolvedBindings, 'logistics.road_toggle');
+  const roadToggleKeys = formatActionKeys(resolvedBindings, 'logistics.road_toggle');
+  const roadButtonHint = t('road.button_hint')
+    .replace('(R)', `(${roadToggleKeys})`)
+    .replace('（R）', `（${roadToggleKeys}）`);
+  const roadConfirmKey = primaryKeyForAction(resolvedBindings, 'logistics.road_confirm');
+  const roadConfirmKeys = formatActionKeys(resolvedBindings, 'logistics.road_confirm');
+  const roadHint = t('road.hint').replace('Enter', roadConfirmKeys);
   const tool = useInteractionStore((s) => s.tool);
   const selected = useRoadToolStore((s) => s.roadSel);
   const hovered = useRoadToolStore((s) => s.roadHover);
@@ -185,10 +195,10 @@ function RoadPanelConnected({ ctx }: HudPanelProps) {
           <div className={styles['toolbarLeft']}>
             <ActionButton
               size="sm"
-              kbd="R"
+              kbd={roadToggleKey}
               variant={roadMode ? 'active' : 'default'}
               aria-pressed={roadMode}
-              title={t('road.button_hint')}
+              title={roadButtonHint}
               onClick={() => {
                 router.dispatch({ kind: 'road.toggle' });
               }}
@@ -201,7 +211,7 @@ function RoadPanelConnected({ ctx }: HudPanelProps) {
           </div>
           <ActionButton
             size="sm"
-            kbd={ENTER_KBD}
+            kbd={roadConfirmKey}
             variant="primary"
             disabled={selected.length === 0}
             onClick={() => {
@@ -246,10 +256,10 @@ function RoadPanelConnected({ ctx }: HudPanelProps) {
                 inn: Math.floor(preview.volIn / 1000),
               })}
             </div>
-            <div className={styles['hint']}>{t('road.hint')}</div>
+            <div className={styles['hint']}>{roadHint}</div>
           </div>
         ) : (
-          roadMode && <div className={styles['hint']}>{t('road.hint')}</div>
+          roadMode && <div className={styles['hint']}>{roadHint}</div>
         )}
       </TacticalPanel>
 

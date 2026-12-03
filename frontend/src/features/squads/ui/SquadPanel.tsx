@@ -8,8 +8,10 @@ import { useCameraStore } from '../../../client/camera-store';
 import { useInspectorStore } from '../../../client/inspector-store';
 import { useIntentRouter } from '../../../client/intent';
 import { useInteractionStore } from '../../../client/interaction-store';
+import { primaryKeyForAction, useKeybindingStore } from '../../../client/keybinding-store';
 import { useSelectionStore } from '../../../client/selection-store';
 import type { SnapshotPair } from '../../../client/sim-client';
+import { formatActionGroupKeys } from '../../../input/keymap';
 import type { HudPanelProps } from '../../../ui/hud-panels';
 import { digitForTag } from './squad-controls';
 import { useSnapshotValue } from '../../../client/use-snapshot';
@@ -20,6 +22,9 @@ import styles from './SquadPanel.module.css';
 import { readChannel } from '../../../core/index';
 
 const EMPTY_SQUADS: readonly SquadView[] = [];
+const SQUAD_CREATE_ACTION_IDS: readonly string[] = [1, 2, 3, 4, 5, 6, 7, 8, 9].map(
+  (digit) => `command.squad_create.${digit}`,
+);
 
 interface SquadSlice {
   tick: number;
@@ -91,6 +96,7 @@ export function SquadPanel({ ctx }: HudPanelProps) {
     () => rawSquads.filter((s) => s.faction === observer),
     [rawSquads, observer],
   );
+  const resolvedBindings = useKeybindingStore((s) => s.resolved);
 
   const hasOwnUnitSelected = useMemo(() => {
     if (units === null || selected.size === 0) {
@@ -129,7 +135,10 @@ export function SquadPanel({ ctx }: HudPanelProps) {
   }
 
   const canCreate = hasOwnUnitSelected && freeDigit !== null;
-  const createKbd = freeDigit !== null ? `Ctrl+${freeDigit}` : undefined;
+  const createKbd =
+    freeDigit !== null
+      ? primaryKeyForAction(resolvedBindings, `command.squad_create.${freeDigit}`)
+      : undefined;
 
   const createButton = (
     <ActionButton
@@ -148,10 +157,12 @@ export function SquadPanel({ ctx }: HudPanelProps) {
   );
 
   if (squads.length === 0) {
+    const squadCreateKeys = formatActionGroupKeys(resolvedBindings, SQUAD_CREATE_ACTION_IDS);
+    const emptyHint = t('squad.empty_hint').replace('Ctrl+1-9', squadCreateKeys);
     return (
       <TacticalPanel tone="mode" compact className={styles['panel']}>
         <div className={styles['row']}>
-          <span className={styles['hint']}>{t('squad.empty_hint')}</span>
+          <span className={styles['hint']}>{emptyHint}</span>
           {createButton}
         </div>
       </TacticalPanel>
@@ -197,7 +208,12 @@ export function SquadPanel({ ctx }: HudPanelProps) {
                   }
                 }}
               >
-                <Kbd active={isSelected}>{digit ?? '—'}</Kbd>
+                <Kbd active={isSelected}>
+                  {digit !== null
+                    ? primaryKeyForAction(resolvedBindings, `command.squad_select.${digit}`) ||
+                      String(digit)
+                    : '—'}
+                </Kbd>
                 <span className={styles['count']}>{`${members.length}/${squad.strength}`}</span>
                 <span className={styles['status']}>{`${orderLabel} · ${phaseLabel}`}</span>
                 {energy !== undefined && (

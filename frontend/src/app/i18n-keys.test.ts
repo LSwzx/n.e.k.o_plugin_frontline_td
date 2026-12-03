@@ -14,7 +14,7 @@ import '../features/movement/protocol';
 import { PRODUCTION_STATES } from '../features/production/protocol';
 import '../features/vision/protocol';
 import '../modes/assault/protocol';
-import { KEYBINDING_GROUPS } from '../input/keymap';
+import { KEY_ACTIONS, KEYBINDING_GROUPS, MOUSE_GESTURE_ENTRIES } from '../input/keymap';
 import en from '../i18n/locales/en.json';
 import zhCN from '../i18n/locales/zh-CN.json';
 
@@ -70,6 +70,74 @@ const SHARED_HUD_KEYS = [
   'inspector.waiting_locked',
   'prod.locked',
   'mod_scope.faction',
+  'menu.open',
+  'menu.open_hint',
+  'menu.paused_title',
+  'menu.resume',
+  'menu.return_tactical_pause',
+  'menu.settings',
+  'menu.restart',
+  'menu.restart_confirm_hint',
+  'menu.restart_confirm_btn',
+  'menu.cancel',
+  'menu.pending_drafts',
+  'menu.status_tactical_pause',
+  'settings.title',
+  'settings.close',
+  'settings.back_to_pause',
+  'settings.reset_section',
+  'settings.tab.general',
+  'settings.tab.graphics',
+  'settings.tab.controls',
+  'settings.general.title',
+  'settings.general.language',
+  'settings.general.lang_zh',
+  'settings.general.lang_en',
+  'settings.general.display_mode',
+  'settings.general.display_normal',
+  'settings.general.display_focus',
+  'settings.graphics.title',
+  'settings.graphics.group_lighting',
+  'settings.graphics.group_terrain',
+  'settings.graphics.preset',
+  'settings.graphics.preset_low',
+  'settings.graphics.preset_medium',
+  'settings.graphics.preset_high',
+  'settings.graphics.preset_custom',
+  'settings.graphics.n8ao_label',
+  'settings.graphics.bloom_label',
+  'settings.graphics.smaa_label',
+  'settings.graphics.shadows_label',
+  'settings.graphics.dpr_label',
+  'settings.controls.title',
+  'keybindings.filter.global',
+  'keybindings.filter.camera',
+  'keybindings.search_placeholder',
+  'keybindings.search_clear',
+  'keybindings.col_action',
+  'keybindings.col_slots',
+  'keybindings.col_ops',
+  'keybindings.squad_group_title',
+  'keybindings.squad_group_count',
+  'keybindings.expand',
+  'keybindings.collapse',
+  'keybindings.no_matches',
+  'keybindings.press',
+  'keybindings.conflict',
+  'keybindings.reserved',
+  'keybindings.held_single_key',
+  'keybindings.reset_conflict',
+  'keybindings.swap_btn',
+  'keybindings.force_reset_btn',
+  'keybindings.locked_hint',
+  'keybindings.reset',
+  'keybindings.reset_all',
+  'keybindings.reset_all_confirm',
+  'keybindings.change_aria',
+  'keybindings.add_slot_aria',
+  'keybindings.clear_slot_aria',
+  'keybindings.reset_action_aria',
+  'keybindings.mouse_gestures',
 ] as const;
 
 type Messages = Record<string, unknown>;
@@ -102,7 +170,11 @@ const structureNames = db.structures.list.map((s) => localName(s.id));
 const unitNames = db.units.list.map((u) => localName(u.id));
 const surfaceNames = db.surfaces.list.map((s) => localName(s.id));
 const statNames = allStatDefs().map((s) => localName(s.id));
-const helpKeys = KEYBINDING_GROUPS.flatMap((g) => [g.titleKey, ...g.entries.map((e) => e.descKey)]);
+const helpKeys = [
+  ...KEYBINDING_GROUPS.flatMap((g) => [g.titleKey, ...g.entries.map((e) => e.descKey)]),
+  ...KEY_ACTIONS.map((a) => a.descKey),
+  ...MOUSE_GESTURE_ENTRIES.map((m) => m.descKey),
+];
 
 describe('i18n protocol-code coverage', () => {
   it('covers every code/name/surface/category/help key in English and Chinese', () => {
